@@ -969,6 +969,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button class="pbtn" onclick="jumpTo(22.5)">4. Trinity</button>
         <button class="pbtn" onclick="jumpTo(30.2)">5. Road Pull</button>
         <button class="pbtn" onclick="jumpTo(43.2)">6. DTC &amp; Close</button>
+        <a class="pbtn" href="videos.html" style="text-decoration:none; border-color:#38bdf8; color:#38bdf8;">Real In-Car Videos</a>
       </div>
       <div class="progress-wrap"><div id="prog-fill" class="progress-fill"></div></div>
       <div id="time-lbl" class="time-lbl">00.0 / 52.0 s</div>

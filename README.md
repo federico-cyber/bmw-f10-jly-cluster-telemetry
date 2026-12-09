@@ -6,6 +6,19 @@
 Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DME diagnostic lockout (`0x6F1` Clear-DTC burst)**, a **15.3 Hz read-only THOR Wi-Fi OBD daemon in C**, a custom **1920x720 QML PRO Telemetry & 14-item Maintenance UI**, and native **ALSA shift audio** for JLY Allwinner T507 BMW F10 digital clusters.
 
 > **[Launch the Live Interactive Web Demo (Real F10 Road Data Replay)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)**
+>
+> **[Watch Real In-Car Cluster Videos (Muted MP4)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html)**
+
+---
+
+## Real In-Car Demo Videos (Muted)
+
+Unedited footage filmed directly on the JLY Allwinner T507 cluster installed in a BMW F10 535i (audio & camera metadata stripped):
+
+| Live Road Telemetry (15–17 Hz THOR Wi-Fi, 7 s) | 14-Item BC-Stalk Maintenance Menu (26 s) |
+| :---: | :---: |
+| [![Live Road Telemetry](docs/videos/live-driving-poster.jpg)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html) | [![14-Item Maintenance Menu](docs/videos/maintenance-menu-poster.jpg)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html) |
+| [Watch on GitHub Pages](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html) &bull; [Direct MP4](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos/live-driving-telemetry.mp4) | [Watch on GitHub Pages](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html) &bull; [Direct MP4](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos/maintenance-menu-demo.mp4) |
 
 ---
 
@@ -63,7 +76,7 @@ See [`docs/architecture-can-uart-audio.md`](docs/architecture-can-uart-audio.md)
 ```text
 ├── cluster-ui/          # Original QML UI, maintenance JS, shell scripts, WAV/PNG assets & Node tests
 ├── dme-fix/             # Version-gated S20dme_fix init script & safety documentation
-├── docs/                # GitHub Pages interactive demo (index.html) & technical documentation
+├── docs/                # GitHub Pages interactive demo (index.html), real in-car videos (videos.html, videos/) & docs
 ├── obd-daemon/          # C THOR Wi-Fi OBD daemon, ALSA shift_play, build script & Python integration suite
 └── tools/               # Idempotent SerialNumber.qml patcher, USB packager, demo builder & leak auditor
 ```
@@ -103,7 +116,7 @@ Questo repository pubblica in **Open Source (GPLv3)** tutte le scoperte e il sof
 - **Analisi e soluzione del blocco diagnosi DME (`0x6F1`):** dimostrazione su bus PT-CAN e firmware STM32 del perché i quadri JLY bloccano MHD / BimmerLink / ISTA al primo avviamento a freddo, più soluzione software reversibile senza flash dell'MCU (con controllo di versione di sicurezza) e workaround a costo zero.
 - **Telemetria PRO a 15 Hz via THOR Wi-Fi (`bmw_obd_daemon`):** demone C ARM64 in sola lettura rigorosa (`UDS 0x22 / 0x2C`), log CSV a 95 colonne su chiavetta USB con rotazione automatica, lettura errori DME (`dme_dtc.log`) e rilascio pulito del THOR all'uscita.
 - **Interfaccia QML 1920x720 + Audio ALSA nativo + Manutenzioni da tasto BC:** layout calibrato sulla palpebra F10, Trinità Termica con limitatore dinamico, toggle istantaneo **`4x DSC`**, bip di cambiata sugli altoparlanti di serie e scadenzario a 14 manutenzioni.
-- **[Prova subito la Demo Interattiva live nel browser](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)**.
+- **[Prova subito la Demo Interattiva live nel browser](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)** e **[guarda i video reali in auto (senza audio)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/videos.html)**.
 
 ---
 
