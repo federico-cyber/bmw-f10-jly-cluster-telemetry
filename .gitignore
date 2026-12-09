@@ -1,0 +1,21 @@
+# Build artifacts & compiled binaries
+obd-daemon/bmw_obd_daemon_x86
+obd-daemon/bmw_obd_daemon_aarch64
+obd-daemon/shift_play_aarch64
+obd-daemon/shift_play_x86
+dist/
+build/
+*.o
+*.so
+*.bin
+*.zip
+*.csv
+
+# Python / Node / Editor / OS
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.DS_Store
+*.bak-stock
+*.tmp

@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Federico Battistella — A.R. AUTO Ricambi (arautoricambi.com)
+#
+# Disable JLY MCU 0x6F1 auto-Clear-DTC burst by writing volatile SRAM index
+# 0x200016D2 = 0x17 (23) over /dev/ttyS2 BEFORE Launcher starts.
+#
+# CRITICAL SAFETY WARNING:
+#   SRAM address 0x200016D2 is verified ONLY for JLY STM32 MCU firmware:
+#     - Binary:  jly_can_1261_1297.250523_v20.bin
+#     - Version: Jly Bmwf10 v1.2 / May 23 2025 14:10:42 / JLY@BWM.1261.V10 (1261.V02.L)
+#   Running `mmw u8 200016D2 17` on a DIFFERENT MCU firmware or chassis (e.g., F30,
+#   E-series, or newer/older F10 MCU builds) will overwrite an unrelated SRAM byte.
+#   Therefore, this script refuses to write unless you have explicitly verified your
+#   MCU firmware and created /etc/dme_fix_mcu_verified (or the exact verified MCU binary
+#   /etc/mcu/jly_can_1261_1297.250523_v20.bin is the sole .bin in /etc/mcu/).
+#
+# Frame: 2E FD 00 18 "mmw u8 200016D2 17.shell" 3F (29 bytes)
+FRAME='\056\375\000\030\155\155\167\040\165\070\040\062\060\060\060\061\066\104\062\040\061\067\056\163\150\145\154\154\077'
+
+is_mcu_verified() {
+    [ -f /etc/dme_fix_mcu_verified ] && return 0
+    if [ -f /etc/mcu/jly_can_1261_1297.250523_v20.bin ]; then
+        bin_count=0
+        for f in /etc/mcu/*.bin; do
+            [ -e "$f" ] && bin_count=$((bin_count + 1))
+        done
+        [ "$bin_count" -eq 1 ] && return 0
+    fi
+    return 1
+}
+
+case "${1:-}" in
+    start)
+        if ! is_mcu_verified; then
+            echo "DME_FIX skipped: unverified MCU firmware. Confirm your MCU is jly_can_1261_1297.250523_v20.bin (Jly Bmwf10 v1.2 / May 23 2025) and create /etc/dme_fix_mcu_verified to enable." > /tmp/dme_fix.log
+            exit 0
+        fi
+        if [ ! -c /dev/ttyS2 ]; then
+            echo "DME_FIX err: /dev/ttyS2 missing" > /tmp/dme_fix.log
+            exit 1
+        fi
+        if ! stty -F /dev/ttyS2 115200 cs8 -cstopb -parenb raw -echo -crtscts clocal cread 2>/tmp/dme_fix_stty.err; then
+            echo "DME_FIX err: stty failed ($(cat /tmp/dme_fix_stty.err 2>/dev/null))" > /tmp/dme_fix.log
+            exit 1
+        fi
+        if ! printf "$FRAME" > /dev/ttyS2; then
+            echo "DME_FIX err: first UART write failed" > /tmp/dme_fix.log
+            exit 1
+        fi
+        if ! usleep 200000 2>/dev/null; then
+            sleep 1
+        fi
+        if ! printf "$FRAME" > /dev/ttyS2; then
+            echo "DME_FIX err: second UART write failed" > /tmp/dme_fix.log
+            exit 1
+        fi
+        echo "DME_FIX sent ok ($(date))" > /tmp/dme_fix.log
+        ;;
+    stop)
+        ;;
+    *)
+        echo "Usage: $0 {start|stop}" >&2
+        exit 1
+        ;;
+esac
+exit 0

@@ -1,0 +1,114 @@
+# BMW F10 JLY Digital Cluster — `0x6F1` DME Lockout Fix & 15 Hz Open-Source Telemetry
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Live Interactive Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-00C8FF)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)
+
+Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DME diagnostic lockout (`0x6F1` Clear-DTC burst)**, a **15.3 Hz read-only THOR Wi-Fi OBD daemon in C**, a custom **1920x720 QML PRO Telemetry & 14-item Maintenance UI**, and native **ALSA shift audio** for JLY Allwinner T507 BMW F10 digital clusters.
+
+> **[Launch the Live Interactive Web Demo (Real F10 Road Data Replay)](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)**
+
+---
+
+## What Is Solved & Included
+
+### 1. The `0x6F1` DME Diagnostic Lockout Discovery & Fix (`dme-fix/`)
+Many BMW F-series owners with aftermarket digital clusters report that **MHD**, **BimmerLink**, **xHP**, and **BMW ISTA** time out on the DME (`S 0392`) whenever the engine is running after a cold start—while EGS and ZGM still respond.
+
+We captured the PT-CAN bus (`500 kbps`, `listen-only`) and analyzed the STM32 MCU firmware:
+- ~10.3 seconds after engine start on a cold MCU boot, ZGM sends `0x6F0 DF 03 22 F1 01`.
+- **135 ms later**, the cluster MCU fires a hidden burst of **23 UDS `ClearDiagnosticInformation` (`0x6F1 <ecu> 04 14 FF FF FF`)** frames at 500 ms intervals—starting with **DME (`0x12`)** and even clearing **ACSM Airbag (`0x01`)**.
+- Once the DME receives that direct `0x14` request on PT-CAN, it stops answering routed ZGM/ENET diagnostics for the rest of the drive cycle.
+
+This repo provides:
+- **Full PT-CAN capture timeline & STM32 technical write-up:** [`docs/0x6f1-dme-lockout-analysis.md`](docs/0x6f1-dme-lockout-analysis.md) (including why `0x330` clamps at `100 km` and why `D016DD` appears in ICM).
+- **Zero-modification double-start workaround** (works on every firmware version).
+- **Version-gated volatile SRAM init script** ([`dme-fix/S20dme_fix`](dme-fix/S20dme_fix)) that pre-saturates the MCU loop counter in RAM (`0x200016D2 = 0x17`) with **zero flash writes**.
+
+### 2. Native 15.3 Hz THOR Wi-Fi OBD Daemon (`obd-daemon/`)
+- Static ARM64 musl C daemon ([`obd-daemon/bmw_obd_daemon.c`](obd-daemon/bmw_obd_daemon.c)) connecting to `THOR_WiFi` (`192.168.4.1:23`) **only while the `LOGGING` theme is active**, releasing TCP 23 cleanly on exit so MHD/xHP/BimmerLink/ISTA remain 100% unobstructed.
+- **Strictly read-only UDS:** uses `0x22` + RAM-only `0x2C 0xF300` (38 DME DIDs + 6 ZF 8HP45 EGS DIDs + IBS battery `SoH`/`SoC`), plus low-load fault reading (`0x19 0x02 0x0C`). Zero `0x14` Clear-DTC, zero EEPROM writes.
+- Writes a **95-column crash-safe (`fsync`) CSV** + dedicated `dme_dtc.log` to USB with dashcam-style auto-rotation (`>=95% -> <85%`).
+- Includes [`obd-daemon/shift_play.c`](obd-daemon/shift_play.c), a ~12 KB native ARM64 ALSA player targeting `plug:softvol-music` (`dmix`) so `SHIFT!` and `4x DSC` chimes play cleanly through the factory speakers without `aplay`/`tinyplay`.
+
+### 3. 1920x720 QML PRO Telemetry & 14-Item Maintenance Tracker (`cluster-ui/`)
+- **Bezel-calibrated layout** tailored to the BMW F10 dashboard hood curvature.
+- **Thermal Trinity & Dynamic Redline:** Engine Oil, Coolant (Sport target `80 C` with `76 C` hysteresis), and ZF 8HP45 ATF (`70 C` warm-up gate), dynamically capping cold redline and switching to **Throttle % + Throttle-Cut detector** once warm.
+- **6-Cylinder Timing Retard & Misfire Grid (`C1–C6`)** with 4 s peak hold and load-filtered misfire alerts.
+- **Pre-throttle Boost (BAR)** with Overboost warning + **RPM-linked Oil Pressure (BAR)** guard + **Battery IBS SoH/SoC**.
+- **Instant `4x DSC` toggle:** 4 quick DSC presses enter/exit `LOGGING` while restoring the exact original DSC/Traction mode.
+- **Stock BMW Theme Overlays:** adds real numeric readouts (`C/F`, `V`, `Oil %`) and 4-color thermal bars on top of factory cluster styles.
+- **14-Item BC-Stalk Maintenance Manager:** track Oil, Spark Plugs, 8HP ATF, Diff, Filters, Pads, Coolant, Belt, Inspection, and custom items directly with the BC stalk button, with Check-Control startup banners and USB JSON backup/import.
+
+---
+
+## Architecture
+
+```text
+BMW PT-CAN (500k) ──▶ STM32 MCU ──(/dev/ttyS2 UART)──▶ Qt 5.14 Launcher (1920x720)
+                                                            │
+                                                    Loader (SerialNumber.qml)
+                                                            │
+THOR Wi-Fi (OBD2) ──▶ bmw_obd_daemon (C, 15 Hz) ──(HTTP)────┴──▶ LoggingTheme.qml
+   (p2p0 STA)               │                                    + MaintenanceOverlay
+                            ▼                                    + shift_play (ALSA)
+                    /bmw-logs/*.csv & dme_dtc.log
+```
+
+See [`docs/architecture-can-uart-audio.md`](docs/architecture-can-uart-audio.md) and [`docs/installation.md`](docs/installation.md) for full details.
+
+---
+
+## Repository Structure
+
+```text
+├── cluster-ui/          # Original QML UI, maintenance JS, shell scripts, WAV/PNG assets & Node tests
+├── dme-fix/             # Version-gated S20dme_fix init script & safety documentation
+├── docs/                # GitHub Pages interactive demo (index.html) & technical documentation
+├── obd-daemon/          # C THOR Wi-Fi OBD daemon, ALSA shift_play, build script & Python integration suite
+└── tools/               # Idempotent SerialNumber.qml patcher, USB packager, demo builder & leak auditor
+```
+
+> **Note:** No vendor-copyrighted binaries, proprietary firmware dumps, commercial fonts, vendor passwords, or personal vehicle identifiers are included in this repository.
+
+---
+
+## Quick Verification (Host Tests)
+
+```bash
+make test
+```
+
+Runs:
+1. C daemon compilation (`-O2 -Wall -Wextra -Wstack-usage=8192`) + full mock-THOR TCP integration test (`obd-daemon/test_daemon.py`).
+2. `shift_play.c` host x86_64 mock-ALSA WAV playback & error-path test (`obd-daemon/build_shift_play.sh`).
+3. Maintenance tracker ES5 unit test suite (`cluster-ui/tests/test_maintenance.js`).
+4. Packaging & `SerialNumber.qml` patcher/rollback tests.
+5. Automated leak/copyright/safety audit (`tools/audit_public_release.py`).
+
+---
+
+## Safety & Legal Disclaimer
+
+This project is provided **for educational, diagnostic, and personal vehicle telemetry purposes**, **"AS IS"** without warranty of any kind under the GNU General Public License v3.0.
+
+- Writing to SRAM addresses such as `0x200016D2` is **strictly firmware-specific** (`jly_can_1261_1297.250523_v20.bin`). Never bypass the version verification gates on an unverified MCU build.
+- Always test cluster updates on the bench or with ignition ON (engine OFF) and keep a working rollback backup.
+- All trademarks (`BMW`, `ZF`, `THOR`, `MHD`, `BimmerLink`, `xHP`, `ISTA`, `JLY`) belong to their respective owners.
+
+---
+
+## Riepilogo in Italiano
+
+Questo repository pubblica in **Open Source (GPLv3)** tutte le scoperte e il software sviluppato per il quadro digitale cinese **JLY su BMW F10 (535i N55 + ZF 8HP45)**:
+- **Analisi e soluzione del blocco diagnosi DME (`0x6F1`):** dimostrazione su bus PT-CAN e firmware STM32 del perché i quadri JLY bloccano MHD / BimmerLink / ISTA al primo avviamento a freddo, più soluzione software reversibile senza flash dell'MCU (con controllo di versione di sicurezza) e workaround a costo zero.
+- **Telemetria PRO a 15 Hz via THOR Wi-Fi (`bmw_obd_daemon`):** demone C ARM64 in sola lettura rigorosa (`UDS 0x22 / 0x2C`), log CSV a 95 colonne su chiavetta USB con rotazione automatica, lettura errori DME (`dme_dtc.log`) e rilascio pulito del THOR all'uscita.
+- **Interfaccia QML 1920x720 + Audio ALSA nativo + Manutenzioni da tasto BC:** layout calibrato sulla palpebra F10, Trinità Termica con limitatore dinamico, toggle istantaneo **`4x DSC`**, bip di cambiata sugli altoparlanti di serie e scadenzario a 14 manutenzioni.
+- **[Prova subito la Demo Interattiva live nel browser](https://federico-cyber.github.io/bmw-f10-jly-cluster-telemetry/)**.
+
+---
+
+## Author & Credits
+
+Created by **Federico Battistella** — **[A.R. AUTO Ricambi](https://arautoricambi.com)**
+
+Released under the **GNU General Public License v3.0 ([LICENSE](LICENSE))**.
