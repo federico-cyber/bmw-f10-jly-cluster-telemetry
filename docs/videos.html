@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Real In-Car Videos — BMW F10 JLY Digital Cluster Telemetry (GPLv3)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Orbitron:wght@600;700;900&family=Roboto:wght@400;500;700&display=swap">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #04060a;
+    color: #e2e8f0;
+    font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+    line-height: 1.55;
+    min-height: 100vh;
+  }
+  .m-bar {
+    height: 4px;
+    background: linear-gradient(90deg, #009fe3 0%, #009fe3 33.3%, #1d3f8f 33.3%, #1d3f8f 66.6%, #e31c25 66.6%, #e31c25 100%);
+  }
+  header {
+    background: #070a10;
+    border-bottom: 1px solid #1b2432;
+    padding: 18px 24px;
+  }
+  .hdr-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .brand {
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #ffffff;
+  }
+  .nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .btn {
+    display: inline-block;
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 8px 14px;
+    border-radius: 8px;
+    text-decoration: none;
+    color: #e2e8f0;
+    background: #131c2b;
+    border: 1px solid #2c3b52;
+  }
+  .btn:hover { border-color: #38bdf8; color: #ffffff; }
+  .btn.primary {
+    background: rgba(0, 200, 255, 0.14);
+    border-color: rgba(0, 200, 255, 0.45);
+    color: #38bdf8;
+  }
+  main {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 32px 24px 48px;
+  }
+  h1 {
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 32px;
+    color: #ffffff;
+    margin-bottom: 8px;
+  }
+  .subtitle {
+    color: #94a3b8;
+    font-size: 16px;
+    margin-bottom: 28px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .card {
+    background: #0b1018;
+    border: 1px solid #243044;
+    border-radius: 16px;
+    overflow: hidden;
+    padding: 20px;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .card h2 {
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 22px;
+    color: #ffffff;
+  }
+  .badge {
+    font-family: 'Orbitron', monospace;
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.4);
+    color: #4ade80;
+  }
+  video {
+    width: 100%;
+    max-height: 620px;
+    background: #000000;
+    border-radius: 10px;
+    border: 1px solid #1e293b;
+    display: block;
+    margin-bottom: 14px;
+  }
+  .desc {
+    color: #cbd5e1;
+    font-size: 15px;
+    margin-bottom: 6px;
+  }
+  .desc-it {
+    color: #94a3b8;
+    font-size: 14px;
+    margin-bottom: 10px;
+  }
+  .vid-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .vid-err {
+    display: none;
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  footer {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 24px 36px;
+    color: #64748b;
+    font-size: 14px;
+    text-align: center;
+  }
+  footer a { color: #38bdf8; text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="m-bar"></div>
+<header>
+  <div class="hdr-inner">
+    <div class="brand">BMW F10 JLY DIGITAL CLUSTER &bull; REAL IN-CAR DEMO VIDEOS (GPLv3)</div>
+    <nav class="nav">
+      <a class="btn primary" href="index.html">Interactive Telemetry Demo</a>
+      <a class="btn" href="https://github.com/federico-cyber/bmw-f10-jly-cluster-telemetry">GitHub Repository</a>
+      <a class="btn" href="https://arautoricambi.com">A.R. AUTO Ricambi</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <h1>Real In-Car Footage (BMW F10 535i N55 + ZF 8HP45)</h1>
+  <p class="subtitle">Unedited hardware footage filmed on the actual JLY Allwinner T507 cluster inside the car &mdash; audio and camera metadata completely stripped, H.264 SDR 720p.</p>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-head">
+        <h2>1. Live Road Driving &bull; THOR Wi-Fi 15–17 Hz + Bezel-Calibrated Layout</h2>
+        <span class="badge">7s &bull; MUTED &bull; 1280x720</span>
+      </div>
+      <video id="vid-driving" controls muted playsinline preload="metadata" poster="videos/live-driving-poster.jpg">
+        <source src="videos/live-driving-telemetry.mp4" type="video/mp4">
+      </video>
+      <p class="desc">Shows the bezel-stepped 1920x720 QML telemetry screen while driving in D4/D5 with live THOR Wi-Fi OBD data (15&ndash;17 Hz), Thermal Trinity (Engine Oil, Coolant, ZF 8HP ATF), real Oil Pressure &amp; Boost in BAR, 6-cylinder timing/misfire tiles, battery IBS SoH/SoC, live DME DTC banner, and simultaneous USB CSV recording.</p>
+      <p class="desc-it"><strong>Italiano:</strong> Ripresa dal vivo su strada in D4/D5 con telemetria THOR Wi-Fi a 15&ndash;17 Hz, layout calibrato sulla palpebra F10, Trinit&agrave; Termica, pressione olio e boost in BAR, 6 cilindri, stato batteria IBS, lettura DTC e salvataggio CSV su chiavetta USB.</p>
+      <div class="vid-actions">
+        <a class="btn" href="videos/live-driving-telemetry.mp4" download>Download MP4 (2.5 MB)</a>
+        <span id="err-driving" class="vid-err">Playback failed in this browser &mdash; use the direct MP4 download link.</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>2. Live Cluster + 14-Item BC-Stalk Maintenance Manager</h2>
+        <span class="badge">26s &bull; MUTED &bull; 1280x720</span>
+      </div>
+      <video id="vid-maint" controls muted playsinline preload="metadata" poster="videos/maintenance-menu-poster.jpg">
+        <source src="videos/maintenance-menu-demo.mp4" type="video/mp4">
+      </video>
+      <p class="desc">Shows the live cluster at idle (16&ndash;17 Hz THOR stream) transitioning via the steering-wheel stalk into the <em>My Car &rarr; Service</em> menu and scrolling through the custom 14-item maintenance tracker fully controllable with the BMW BC stalk button.</p>
+      <p class="desc-it"><strong>Italiano:</strong> Ripresa dal vivo dal minimo all&rsquo;apertura del menu <em>My Car &rarr; Service</em> con scorrimento delle 14 voci di manutenzione gestibili interamente dal tasto BC.</p>
+      <div class="vid-actions">
+        <a class="btn" href="videos/maintenance-menu-demo.mp4" download>Download MP4 (11.8 MB)</a>
+        <span id="err-maint" class="vid-err">Playback failed in this browser &mdash; use the direct MP4 download link.</span>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+[
+  ["vid-driving", "err-driving"],
+  ["vid-maint", "err-maint"]
+].forEach(function (pair) {
+  var vid = document.getElementById(pair[0]);
+  var err = document.getElementById(pair[1]);
+  if (!vid || !err) return;
+  function showErr() { err.style.display = "inline-block"; }
+  vid.addEventListener("error", showErr);
+  var src = vid.querySelector("source");
+  if (src) src.addEventListener("error", showErr);
+});
+</script>
+
+<footer>
+  Open-source under GNU GPLv3 &bull; Created by Federico Battistella &mdash;
+  <a href="https://arautoricambi.com">A.R. AUTO Ricambi</a> &bull;
+  <a href="https://github.com/federico-cyber/bmw-f10-jly-cluster-telemetry">Source Code on GitHub</a>
+</footer>
+</body>
+</html>
