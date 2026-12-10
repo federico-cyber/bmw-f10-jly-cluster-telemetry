@@ -3,7 +3,7 @@ CROSS_CC ?= aarch64-linux-musl-gcc
 CROSS_OBJDUMP ?= aarch64-linux-musl-objdump
 CFLAGS_COMMON = -O2 -Wall -Wextra -Wstack-usage=8192
 
-.PHONY: all build-x86 build-aarch64 test test-daemon test-shift-play test-maintenance test-tools demo audit clean
+.PHONY: all build-x86 build-aarch64 test test-daemon test-shift-play test-maintenance test-obd-ctl test-tools demo audit clean
 
 all: build-x86
 
@@ -25,6 +25,9 @@ test-daemon: build-x86
 
 test-shift-play:
 	bash obd-daemon/build_shift_play.sh
+
+test-obd-ctl:
+	sh cluster-ui/tests/test_obd_ctl_persist.sh
 
 test-maintenance:
 	node cluster-ui/tests/test_maintenance.js
@@ -68,7 +71,7 @@ demo:
 audit:
 	python3 tools/audit_public_release.py
 
-test: test-daemon test-shift-play test-maintenance test-tools audit
+test: test-daemon test-shift-play test-maintenance test-obd-ctl test-tools audit
 
 clean:
 	rm -f obd-daemon/bmw_obd_daemon_x86 obd-daemon/bmw_obd_daemon_aarch64 obd-daemon/shift_play_aarch64 obd-daemon/shift_play_x86

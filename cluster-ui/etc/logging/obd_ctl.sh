@@ -1,6 +1,6 @@
 #!/bin/sh
-# BMW F10 JLY Cluster — THOR_WiFi + bmw_obd_daemon lifecycle controller (v4.8)
-# Usage: /etc/logging/obd_ctl.sh {start|stop|status}
+# BMW F10 JLY Cluster — THOR_WiFi + bmw_obd_daemon lifecycle controller (v5.0.3)
+# Usage: /etc/logging/obd_ctl.sh {start|stop|status|_persist_log}
 #
 # Runs ONLY while the LOGGING theme is active.
 # Uses JLY's proven STA path on Realtek 8733bs.ko (p2p0 with wlan0 down, as in
@@ -18,6 +18,16 @@ WIFI_PID="/tmp/bmw_obd_wifi.pid"
 DAEMON_PID="/tmp/bmw_obd_daemon.pid"
 WIFI_STATE="/tmp/bmw_wifi_state"
 LOG_FILE="/tmp/bmw_obd.log"
+PERSIST_STAMP="/tmp/bmw_obd_persist.stamp"
+ROTATED_MARK="/tmp/bmw_obd_persist.rotated"
+TEST_USB_DIR=""
+# Test seams, honoured only with OBD_CTL_TEST=1 (never set on the cluster)
+if [ "${OBD_CTL_TEST:-0}" = "1" ]; then
+    LOG_FILE="${OBD_CTL_LOG_FILE:-$LOG_FILE}"
+    PERSIST_STAMP="${OBD_CTL_PERSIST_STAMP:-$PERSIST_STAMP}"
+    ROTATED_MARK="${OBD_CTL_ROTATED_MARK:-$ROTATED_MARK}"
+    TEST_USB_DIR="${OBD_CTL_USB_DIR:-}"
+fi
 
 log_msg() {
     printf '%s %s\n' "$(date '+%H:%M:%S' 2>/dev/null || echo 00:00:00)" "$1" >> "$LOG_FILE"
@@ -39,8 +49,90 @@ iface_ip() {
     ifconfig "$1" 2>/dev/null | awk '/inet addr:/{sub(/.*inet addr:/,""); print $1; exit}'
 }
 
+find_usb_dir() {
+    if [ -n "$TEST_USB_DIR" ]; then
+        [ -d "$TEST_USB_DIR" ] && echo "$TEST_USB_DIR"
+        return 0
+    fi
+    awk '$2 ~ /^\/mnt\/usb\// {print $2; exit}' /proc/mounts 2>/dev/null
+}
+
+usb_mount_id() {
+    # "<device> <mountpoint>" of the USB stick, or NONE: a changed device means the stick re-enumerated
+    if [ -n "$TEST_USB_DIR" ]; then
+        if [ -d "$TEST_USB_DIR" ]; then echo "test $TEST_USB_DIR"; else echo "NONE"; fi
+        return 0
+    fi
+    id=$(awk '$2 ~ /^\/mnt\/usb\// {print $1, $2; exit}' /proc/mounts 2>/dev/null)
+    echo "${id:-NONE}"
+}
+
+# Persistent copy of /tmp/bmw_obd.log on the stick (/bmw-logs/bmw_obd_live.log), so the
+# reason of a CSV split (daemon restart vs USB re-mount) survives power-off.
+# Appends only the new bytes, at most every PERSIST_MIN_SEC unless forced, then sync.
+# The first persist of each boot (marker in tmpfs) rotates the previous boot's log.
+PERSIST_MIN_SEC=30
+
+rotate_persisted_logs() {
+    # Keep the logs of the last 3 boots: bmw_obd_live.log -> bmw_obd_prev1.log -> bmw_obd_prev2.log
+    USB_DIR=$(find_usb_dir)
+    [ -n "$USB_DIR" ] && [ -d "${USB_DIR}/bmw-logs" ] || return 0
+    D="${USB_DIR}/bmw-logs"
+    [ -f "$D/bmw_obd_live.log" ] || return 0
+    [ -f "$D/bmw_obd_prev1.log" ] && mv -f "$D/bmw_obd_prev1.log" "$D/bmw_obd_prev2.log" 2>/dev/null
+    mv -f "$D/bmw_obd_live.log" "$D/bmw_obd_prev1.log" 2>/dev/null || true
+}
+
+persist_log_to_usb() {
+    force="$1"
+    USB_DIR=$(find_usb_dir)
+    [ -n "$USB_DIR" ] && [ -d "$USB_DIR" ] || return 0
+    [ -f "$LOG_FILE" ] || return 0
+    mkdir -p "${USB_DIR}/bmw-logs" 2>/dev/null || return 0
+    LIVE="${USB_DIR}/bmw-logs/bmw_obd_live.log"
+
+    first_of_boot=0
+    if [ ! -f "$ROTATED_MARK" ]; then
+        rotate_persisted_logs
+        : > "$ROTATED_MARK"
+        rm -f "$PERSIST_STAMP"
+        first_of_boot=1
+    fi
+
+    size=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+    now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    last_size=0
+    last_t=0
+    if [ -f "$PERSIST_STAMP" ] && [ -f "$LIVE" ]; then
+        read -r last_size last_t < "$PERSIST_STAMP" 2>/dev/null || true
+    fi
+    last_size=${last_size:-0}
+    last_t=${last_t:-0}
+    [ "$size" = "$last_size" ] && return 0
+    if [ "$force" != "force" ] && [ "$first_of_boot" -eq 0 ] && [ $((now - last_t)) -lt "$PERSIST_MIN_SEC" ]; then
+        return 0
+    fi
+
+    # dd only (no head -c / tail -c: optional applets in busybox)
+    if [ "$size" -lt "$last_size" ] || [ ! -f "$LIVE" ]; then
+        # log restarted or no copy yet: write the whole snapshot via tmp+mv
+        TMP_PERSIST="${USB_DIR}/bmw-logs/.bmw_obd_live.tmp"
+        if cp "$LOG_FILE" "$TMP_PERSIST" 2>/dev/null && mv -f "$TMP_PERSIST" "$LIVE" 2>/dev/null; then
+            size=$(wc -c < "$LIVE" 2>/dev/null | tr -d ' ')
+        else
+            rm -f "$TMP_PERSIST" 2>/dev/null || true
+            return 0
+        fi
+    else
+        # append exactly the bytes last_size+1 .. size (no FAT rewrite of what is already there)
+        dd if="$LOG_FILE" bs=1 skip="$last_size" count=$((size - last_size)) 2>/dev/null >> "$LIVE" || return 0
+    fi
+    sync
+    printf '%s %s\n' "$size" "$now" > "$PERSIST_STAMP"
+}
+
 write_usb_diag() {
-    USB_DIR=$(awk '$2 ~ /^\/mnt\/usb\// {print $2; exit}' /proc/mounts 2>/dev/null)
+    USB_DIR=$(find_usb_dir)
     [ -n "$USB_DIR" ] && [ -d "$USB_DIR" ] || return 0
     mkdir -p "${USB_DIR}/bmw-logs" 2>/dev/null || return 0
     TMP_DIAG="${USB_DIR}/bmw-logs/.obd_diag.tmp"
@@ -185,8 +277,27 @@ wifi_supervisor_loop() {
     start_wpa_on_iface "$CUR_IF"
     fail_ticks=0
     last_st=""
+    last_usb=$(usb_mount_id)
+    log_msg "usb mount: $last_usb"
+    persist_log_to_usb force
+    hb_ticks=0
 
     while [ -f "$ACTIVE_FLAG" ]; do
+        # USB stick re-enumeration / unmount is one of the two causes of a CSV split
+        cur_usb=$(usb_mount_id)
+        if [ "$cur_usb" != "$last_usb" ]; then
+            log_msg "usb mount changed: $last_usb -> $cur_usb"
+            last_usb="$cur_usb"
+            persist_log_to_usb force
+        fi
+
+        # Heartbeat every ~60s (20 ticks x 3s): proves the supervisor and the daemon were alive
+        hb_ticks=$((hb_ticks + 1))
+        if [ "$hb_ticks" -ge 20 ]; then
+            hb_ticks=0
+            log_msg "heartbeat daemon=$(cat "$DAEMON_PID" 2>/dev/null || echo none) wifi=$(cat "$WIFI_STATE" 2>/dev/null) usb=$cur_usb"
+        fi
+
         # Ensure stock hostapd did not reclaim wlan0
         if has_proc hostapd; then
             log_msg "hostapd reappeared, reclaiming $CUR_IF for THOR_WiFi"
@@ -237,8 +348,11 @@ wifi_supervisor_loop() {
                 stop_daemon_clean
                 "$DAEMON" -v --host 192.168.4.1 --port 23 --http-port 8765 </dev/null >> "$LOG_FILE" 2>&1 &
                 echo $! > "$DAEMON_PID"
+                persist_log_to_usb force
             fi
         fi
+
+        persist_log_to_usb
 
         # Write diagnostic snapshot to USB ONLY on Wi-Fi state change (no periodic FAT churn)
         cur_ws=$(cat "$WIFI_STATE" 2>/dev/null)
@@ -308,7 +422,12 @@ case "$1" in
         stop_wifi_supervisor
         log_msg "bmw_obd stopped cleanly (THOR_WiFi released)"
         write_usb_diag
+        persist_log_to_usb force
         sync
+        ;;
+    _persist_log)
+        # manual / test: copy /tmp/bmw_obd.log to <usb>/bmw-logs/bmw_obd_live.log now
+        persist_log_to_usb "${2:-force}"
         ;;
     status)
         if [ -f "$DAEMON_PID" ] && kill -0 "$(cat "$DAEMON_PID" 2>/dev/null)" 2>/dev/null; then
@@ -318,7 +437,7 @@ case "$1" in
         fi
         ;;
     *)
-        echo "Usage: $0 {start|stop|status}"
+        echo "Usage: $0 {start|stop|status|_persist_log}"
         exit 1
         ;;
 esac
