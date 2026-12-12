@@ -188,6 +188,8 @@ typedef struct {
     /* MCU fields pushed from QML via GET /live.json?... */
     int mcu_valid;
     int mcu_speed_kmh;
+    int cluster_rpm;
+    int64_t cluster_rpm_ms;
     char mcu_gear[8];
     char mcu_mode[16];
     int mcu_fuel_pct;
@@ -214,6 +216,7 @@ typedef struct {
     int csv_full_stop;
     int usb_rotated_cnt;
     uint32_t csv_rows;
+    unsigned csv_pending, csv_dropped;
     int64_t csv_start_ms;
     int csv_elapsed_sec;
     char csv_name[64];
@@ -965,18 +968,133 @@ static int rotate_usb_logs_if_needed(const char *usb_dir, const char *active_ful
     return deleted;
 }
 
+/* Poller thread only. Keep the serialized sample, including its original
+ * timestamp, until fsync acknowledges it. A failed sync has ambiguous
+ * durability: the next segment may repeat the previous uncommitted tail.
+ * Prefer duplicates (identical CSV records) to silently losing samples. */
+#define CSV_CAPACITY 2048U
+#define CSV_WINDOW_MS 90000LL
+typedef struct {
+    int64_t mono_ms;
+    char line[1024];
+} csv_row_t;
+
+static csv_row_t csv_ring[CSV_CAPACITY];
+static unsigned csv_head, csv_count, csv_staged, csv_dropped;
+
+static void csv_enqueue(int64_t now_ms, const telemetry_t *sample) {
+    unsigned before = csv_dropped;
+    while (csv_count && (csv_count >= CSV_CAPACITY ||
+                         now_ms - csv_ring[csv_head].mono_ms > CSV_WINDOW_MS)) {
+        csv_head = (csv_head + 1) % CSV_CAPACITY;
+        csv_count--;
+        if (csv_staged) csv_staged--;
+        csv_dropped++;
+    }
+    csv_row_t *row = &csv_ring[(csv_head + csv_count) % CSV_CAPACITY];
+    row->mono_ms = now_ms;
+    int written = snprintf(row->line, sizeof(row->line),
+        "%lld,%s,%d,%d,%.1f,%d,%s,%s,"
+        "%.2f,%.2f,%.1f,%.2f,%.1f,"
+        "%.3f,%.3f,%.3f,%.1f,%.2f,"
+        "%.2f,%.2f,%.2f,"
+        "%.3f,%.3f,%.1f,%d,"
+        "%.2f,%.2f,%.3f,%.4f,%.4f,%.2f,%.4f,%.4f,"
+        "%.1f,%.2f,%.1f,%.3f,%d,%.1f,"
+        "%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,"
+        "%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,"
+        "%d,%d,%d,%d,%d,%d,%d,"
+        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
+        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
+        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
+        "%d,%d,%d,%d,"
+        "%d,%d,%d,%d,%d,"
+        "%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d\n",
+        (long long)now_epoch_ms(), sample->mcu_rtc[0] ? sample->mcu_rtc : "-",
+        sample->dme_ok, sample->egs_ok,
+        safe_f(sample->rpm, 0), sample->mcu_speed_kmh,
+        sample->mcu_gear[0] ? sample->mcu_gear : "-",
+        sample->mcu_mode[0] ? sample->mcu_mode : "-",
+        safe_f(sample->oil_temp_c, 0), safe_f(sample->coolant_c, 0),
+        sample->atf_valid ? safe_f(sample->atf_temp_c, 0) : -99.0,
+        safe_f(sample->iat_c, 0), safe_f(sample->mcu_out_temp_c, 0),
+        safe_f(sample->boost_bar, 0), safe_f(sample->boost_tgt_bar, 0),
+        safe_f(sample->map_bar, 0), safe_f(sample->ambient_hpa, 0), safe_f(sample->wgdc_pct, 0),
+        safe_f(sample->throttle_pct, 0), safe_f(sample->throttle_req_pct, 0), safe_f(sample->pedal_pct, 0),
+        safe_f(sample->oil_press_bar, 0), safe_f(sample->oil_press_tgt_bar, 0),
+        safe_f(sample->oil_pwm_pct, 0), sample->mcu_oil_press_pct,
+        safe_f(sample->hpfp_bar, 0), safe_f(sample->hpfp_tgt_bar, 0), safe_f(sample->lpfp_bar, 0),
+        safe_f(sample->lambda_act, 0), safe_f(sample->lambda_tgt, 0), safe_f(sample->afr_act, 0),
+        safe_f(sample->stft, 0), safe_f(sample->ltft, 0),
+        safe_f(sample->torque_nm, 0), safe_f(sample->rel_load_pct, 0), safe_f(sample->maf_kgh, 0),
+        safe_f(sample->batt_v, 0), sample->wpump_rpm, safe_f(sample->wpump_temp_c, 0),
+        sample->knock_flag,
+        safe_f(sample->timing_c[0], 0), safe_f(sample->timing_c[1], 0), safe_f(sample->timing_c[2], 0),
+        safe_f(sample->timing_c[3], 0), safe_f(sample->timing_c[4], 0), safe_f(sample->timing_c[5], 0),
+        safe_f(sample->corr_inst[0], 0), safe_f(sample->corr_inst[1], 0), safe_f(sample->corr_inst[2], 0),
+        safe_f(sample->corr_inst[3], 0), safe_f(sample->corr_inst[4], 0), safe_f(sample->corr_inst[5], 0),
+        sample->misf_c[0], sample->misf_c[1], sample->misf_c[2],
+        sample->misf_c[3], sample->misf_c[4], sample->misf_c[5], sample->misf_tot,
+        safe_f(sample->rough_c[0], 0), safe_f(sample->rough_c[1], 0), safe_f(sample->rough_c[2], 0),
+        safe_f(sample->rough_c[3], 0), safe_f(sample->rough_c[4], 0), safe_f(sample->rough_c[5], 0),
+        safe_f(sample->spark_c[0], 0), safe_f(sample->spark_c[1], 0), safe_f(sample->spark_c[2], 0),
+        safe_f(sample->spark_c[3], 0), safe_f(sample->spark_c[4], 0), safe_f(sample->spark_c[5], 0),
+        safe_f(sample->kref_c[0], 0), safe_f(sample->kref_c[1], 0), safe_f(sample->kref_c[2], 0),
+        safe_f(sample->kref_c[3], 0), safe_f(sample->kref_c[4], 0), safe_f(sample->kref_c[5], 0),
+        sample->egs_gear, sample->tcc_state, sample->egs_in_rpm, sample->egs_out_rpm,
+        sample->clutch_p[0], sample->clutch_p[1], sample->clutch_p[2], sample->clutch_p[3], sample->clutch_p[4],
+        sample->clutch_t[0], sample->clutch_t[1], sample->clutch_t[2], sample->clutch_t[3], sample->clutch_t[4],
+        sample->mcu_fuel_pct, sample->mcu_odo_km,
+        sample->dtc_ok ? sample->dtc_cnt : -1,
+        (sample->dtc_ok && sample->dtc_csv[0]) ? sample->dtc_csv : "-",
+        sample->batt_soc_ok ? sample->batt_soc_pct : -1,
+        sample->batt_soh_ok ? sample->batt_soh_pct : -1,
+        sample->cluster_rpm_ms && now_ms - sample->cluster_rpm_ms <= 500 ? sample->cluster_rpm : -1);
+
+    if (written < 0 || (size_t)written >= sizeof(row->line)) {
+        csv_dropped++;
+    } else {
+        csv_count++;
+    }
+    if (before != csv_dropped && (!before || before / 100 != csv_dropped / 100))
+        fprintf(stderr, "[obd] csv dropped=%u pending=%u\n", csv_dropped, csv_count);
+}
+
+static int csv_sync(void) {
+    if (ferror(g_csv_fp) || fflush(g_csv_fp) != 0 || fsync(fileno(g_csv_fp)) != 0) return 0;
+    csv_head = (csv_head + csv_staged) % CSV_CAPACITY;
+    csv_count -= csv_staged;
+    csv_staged = 0;
+    return 1;
+}
+
 static void csv_close(void) {
     if (g_csv_fp) {
-        fflush(g_csv_fp);
-        fsync(fileno(g_csv_fp));
-        fclose(g_csv_fp);
+        if (csv_staged && !csv_sync())
+            fprintf(stderr, "[obd] csv sync failed, retaining %u rows\n", csv_count);
+        if (fclose(g_csv_fp) != 0) perror("[obd] csv close");
         g_csv_fp = NULL;
+        csv_staged = 0;
     }
     g_csv_fullpath[0] = '\0';
     g_csv_wait_start_ms = 0;
     g_csv_fallback_named = 0;
     g_dtc_logged_once = 0;
     g_last_logged_dtc[0] = '\0';
+}
+
+static int64_t csv_retry_ms;
+
+static void csv_io_error(int64_t now_ms) {
+    fprintf(stderr, "[obd] csv I/O failed (%s), retaining %u rows\n", strerror(errno), csv_count);
+    csv_retry_ms = now_ms + 1000; /* Avoid creating a new file every poll on failing media. */
+    csv_staged = 0; /* A second sync after an I/O failure cannot prove durability. */
+    csv_close();
+    pthread_mutex_lock(&g_lock);
+    g_tel.csv_active = 0;
+    g_tel.usb_mounted = 0;
+    pthread_mutex_unlock(&g_lock);
+    g_last_usb_check_ms = 0;
 }
 
 static int parse_mcu_rtc(const char *mcu_rtc,
@@ -1114,9 +1232,11 @@ static void maybe_rename_fallback_csv(const telemetry_t *snap, int64_t now_ms) {
     char new_fullpath[512];
     snprintf(new_fullpath, sizeof(new_fullpath), "%s/%s.csv", log_dir, new_stem);
 
-    fflush(g_csv_fp);
-    fsync(fileno(g_csv_fp));
-    fclose(g_csv_fp);
+    if (!csv_sync()) {
+        csv_io_error(now_ms);
+        return;
+    }
+    if (fclose(g_csv_fp) != 0) perror("[obd] csv rename close");
     g_csv_fp = NULL;
 
     if (rename(g_csv_fullpath, new_fullpath) == 0) {
@@ -1182,13 +1302,24 @@ static void log_dme_dtc_if_changed(const telemetry_t *snap) {
     fclose(fp);
 }
 
-static void usb_tick_and_log(int64_t now_ms, int write_row) {
+static int csv_stream_matches_path(void) {
+    struct stat stream, current;
+    return fstat(fileno(g_csv_fp), &stream) == 0 &&
+           stat(g_csv_fullpath, &current) == 0 &&
+           stream.st_dev == current.st_dev && stream.st_ino == current.st_ino;
+}
+
+static void csv_service(int64_t now_ms, int write_row) {
     char usb_dir[128] = "";
     int do_stat = (now_ms - g_last_usb_check_ms >= 2000) || !g_csv_fp;
-    if (do_stat) {
+    /* A replacement at the same path can happen between mount scans. */
+    int replaced = g_csv_fp && (write_row || do_stat) && !csv_stream_matches_path();
+    if (do_stat || replaced) {
         g_last_usb_check_ms = now_ms;
         int mounted = find_usb_mount(usb_dir, sizeof(usb_dir));
-        if (!mounted) {
+        double pct = 0.0, free_gb = 0.0, tot_gb = 0.0;
+        if (!mounted || !query_usb_usage(usb_dir, &pct, &free_gb, &tot_gb)) {
+            csv_staged = 0; /* The original mount may no longer be reachable. */
             csv_close();
             pthread_mutex_lock(&g_lock);
             g_tel.usb_mounted = 0;
@@ -1199,9 +1330,19 @@ static void usb_tick_and_log(int64_t now_ms, int write_row) {
             g_tel.csv_elapsed_sec = 0;
             pthread_mutex_unlock(&g_lock);
             return;
-        }
-        double pct = 0.0, free_gb = 0.0, tot_gb = 0.0;
-        if (query_usb_usage(usb_dir, &pct, &free_gb, &tot_gb)) {
+        } else {
+            /* The poller is the sole writer of usb_path. A still-writable
+             * descriptor is not evidence that it belongs to this volume. */
+            if (g_csv_fp && (replaced || strcmp(usb_dir, g_tel.usb_path) != 0)) {
+                fprintf(stderr, "[obd] csv volume changed, replaying %u rows\n", csv_count);
+                csv_staged = 0;
+                csv_close();
+                pthread_mutex_lock(&g_lock);
+                g_tel.csv_active = 0;
+                g_tel.csv_name[0] = '\0';
+                g_tel.csv_elapsed_sec = 0;
+                pthread_mutex_unlock(&g_lock);
+            }
             int rot = rotate_usb_logs_if_needed(usb_dir, g_csv_fullpath, &pct, &free_gb, &tot_gb);
             pthread_mutex_lock(&g_lock);
             g_tel.usb_mounted = 1;
@@ -1225,7 +1366,7 @@ static void usb_tick_and_log(int64_t now_ms, int write_row) {
         }
     }
 
-    if (!write_row) return;
+    if ((!write_row && !csv_count) || now_ms < csv_retry_ms) return;
 
     telemetry_t snap;
     pthread_mutex_lock(&g_lock);
@@ -1244,14 +1385,17 @@ static void usb_tick_and_log(int64_t now_ms, int write_row) {
 
         char log_dir[200];
         snprintf(log_dir, sizeof(log_dir), "%s/bmw-logs", snap.usb_path);
-        mkdir(log_dir, 0755);
+        if (mkdir(log_dir, 0755) != 0 && errno != EEXIST) {
+            csv_io_error(now_ms);
+            return;
+        }
         char stem[64];
         int is_fb = 0;
         make_session_stem(stem, sizeof(stem), snap.mcu_rtc, log_dir, &is_fb);
         snprintf(g_csv_fullpath, sizeof(g_csv_fullpath), "%s/%s.csv", log_dir, stem);
-        g_csv_fp = fopen(g_csv_fullpath, "a");
+        g_csv_fp = fopen(g_csv_fullpath, "wx");
         if (!g_csv_fp) {
-            g_csv_fullpath[0] = '\0';
+            csv_io_error(now_ms);
             return;
         }
         setvbuf(g_csv_fp, g_csv_io_buf, _IOFBF, sizeof(g_csv_io_buf));
@@ -1271,17 +1415,11 @@ static void usb_tick_and_log(int64_t now_ms, int write_row) {
                 "kref_c1,kref_c2,kref_c3,kref_c4,kref_c5,kref_c6,"
                 "egs_gear,tcc,egs_in_rpm,egs_out_rpm,"
                 "cl_a_mbar,cl_b_mbar,cl_c_mbar,cl_d_mbar,cl_e_mbar,"
-                "cl_a_ms,cl_b_ms,cl_c_ms,cl_d_ms,cl_e_ms,fuel_pct,odo_km,dme_dtc_cnt,dme_dtc,batt_soc_pct,batt_soh_pct\n");
-        if (hdr_written < 0 || fflush(g_csv_fp) != 0) {
-            csv_close();
-            pthread_mutex_lock(&g_lock);
-            g_tel.csv_active = 0;
-            g_tel.usb_mounted = 0;
-            pthread_mutex_unlock(&g_lock);
-            g_last_usb_check_ms = 0;
+                "cl_a_ms,cl_b_ms,cl_c_ms,cl_d_ms,cl_e_ms,fuel_pct,odo_km,dme_dtc_cnt,dme_dtc,batt_soc_pct,batt_soh_pct,cluster_rpm\n");
+        if (hdr_written < 0 || !csv_sync()) {
+            csv_io_error(now_ms);
             return;
         }
-        fsync(fileno(g_csv_fp));
         g_csv_fallback_named = is_fb;
         g_last_csv_flush_ms = now_ms;
         g_last_csv_fsync_ms = now_ms;
@@ -1297,105 +1435,51 @@ static void usb_tick_and_log(int64_t now_ms, int write_row) {
         if (!g_csv_fp) return;
     }
 
-    int written = fprintf(g_csv_fp,
-        "%lld,%s,%d,%d,%.1f,%d,%s,%s,"
-        "%.2f,%.2f,%.1f,%.2f,%.1f,"
-        "%.3f,%.3f,%.3f,%.1f,%.2f,"
-        "%.2f,%.2f,%.2f,"
-        "%.3f,%.3f,%.1f,%d,"
-        "%.2f,%.2f,%.3f,%.4f,%.4f,%.2f,%.4f,%.4f,"
-        "%.1f,%.2f,%.1f,%.3f,%d,%.1f,"
-        "%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,"
-        "%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,"
-        "%d,%d,%d,%d,%d,%d,%d,"
-        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
-        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
-        "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
-        "%d,%d,%d,%d,"
-        "%d,%d,%d,%d,%d,"
-        "%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d\n",
-        (long long)now_epoch_ms(), snap.mcu_rtc[0] ? snap.mcu_rtc : "-",
-        snap.dme_ok, snap.egs_ok,
-        safe_f(snap.rpm, 0), snap.mcu_speed_kmh,
-        snap.mcu_gear[0] ? snap.mcu_gear : "-",
-        snap.mcu_mode[0] ? snap.mcu_mode : "-",
-        safe_f(snap.oil_temp_c, 0), safe_f(snap.coolant_c, 0),
-        snap.atf_valid ? safe_f(snap.atf_temp_c, 0) : -99.0,
-        safe_f(snap.iat_c, 0), safe_f(snap.mcu_out_temp_c, 0),
-        safe_f(snap.boost_bar, 0), safe_f(snap.boost_tgt_bar, 0),
-        safe_f(snap.map_bar, 0), safe_f(snap.ambient_hpa, 0), safe_f(snap.wgdc_pct, 0),
-        safe_f(snap.throttle_pct, 0), safe_f(snap.throttle_req_pct, 0), safe_f(snap.pedal_pct, 0),
-        safe_f(snap.oil_press_bar, 0), safe_f(snap.oil_press_tgt_bar, 0),
-        safe_f(snap.oil_pwm_pct, 0), snap.mcu_oil_press_pct,
-        safe_f(snap.hpfp_bar, 0), safe_f(snap.hpfp_tgt_bar, 0), safe_f(snap.lpfp_bar, 0),
-        safe_f(snap.lambda_act, 0), safe_f(snap.lambda_tgt, 0), safe_f(snap.afr_act, 0),
-        safe_f(snap.stft, 0), safe_f(snap.ltft, 0),
-        safe_f(snap.torque_nm, 0), safe_f(snap.rel_load_pct, 0), safe_f(snap.maf_kgh, 0),
-        safe_f(snap.batt_v, 0), snap.wpump_rpm, safe_f(snap.wpump_temp_c, 0),
-        snap.knock_flag,
-        safe_f(snap.timing_c[0], 0), safe_f(snap.timing_c[1], 0), safe_f(snap.timing_c[2], 0),
-        safe_f(snap.timing_c[3], 0), safe_f(snap.timing_c[4], 0), safe_f(snap.timing_c[5], 0),
-        safe_f(snap.corr_inst[0], 0), safe_f(snap.corr_inst[1], 0), safe_f(snap.corr_inst[2], 0),
-        safe_f(snap.corr_inst[3], 0), safe_f(snap.corr_inst[4], 0), safe_f(snap.corr_inst[5], 0),
-        snap.misf_c[0], snap.misf_c[1], snap.misf_c[2],
-        snap.misf_c[3], snap.misf_c[4], snap.misf_c[5], snap.misf_tot,
-        safe_f(snap.rough_c[0], 0), safe_f(snap.rough_c[1], 0), safe_f(snap.rough_c[2], 0),
-        safe_f(snap.rough_c[3], 0), safe_f(snap.rough_c[4], 0), safe_f(snap.rough_c[5], 0),
-        safe_f(snap.spark_c[0], 0), safe_f(snap.spark_c[1], 0), safe_f(snap.spark_c[2], 0),
-        safe_f(snap.spark_c[3], 0), safe_f(snap.spark_c[4], 0), safe_f(snap.spark_c[5], 0),
-        safe_f(snap.kref_c[0], 0), safe_f(snap.kref_c[1], 0), safe_f(snap.kref_c[2], 0),
-        safe_f(snap.kref_c[3], 0), safe_f(snap.kref_c[4], 0), safe_f(snap.kref_c[5], 0),
-        snap.egs_gear, snap.tcc_state, snap.egs_in_rpm, snap.egs_out_rpm,
-        snap.clutch_p[0], snap.clutch_p[1], snap.clutch_p[2], snap.clutch_p[3], snap.clutch_p[4],
-        snap.clutch_t[0], snap.clutch_t[1], snap.clutch_t[2], snap.clutch_t[3], snap.clutch_t[4],
-        snap.mcu_fuel_pct, snap.mcu_odo_km,
-        snap.dtc_ok ? snap.dtc_cnt : -1,
-        (snap.dtc_ok && snap.dtc_csv[0]) ? snap.dtc_csv : "-",
-        snap.batt_soc_ok ? snap.batt_soc_pct : -1,
-        snap.batt_soh_ok ? snap.batt_soh_pct : -1);
-
-    log_dme_dtc_if_changed(&snap);
-
-    if (written < 0) {
-        /* USB unplugged or I/O error */
-        csv_close();
-        pthread_mutex_lock(&g_lock);
-        g_tel.csv_active = 0;
-        g_tel.usb_mounted = 0;
-        pthread_mutex_unlock(&g_lock);
-        g_last_usb_check_ms = 0;
-        return;
-    }
-
-    if (now_ms - g_last_csv_fsync_ms >= CSV_FSYNC_MS) {
-        if (fflush(g_csv_fp) != 0) {
-            csv_close();
-            pthread_mutex_lock(&g_lock);
-            g_tel.csv_active = 0;
-            g_tel.usb_mounted = 0;
-            pthread_mutex_unlock(&g_lock);
-            g_last_usb_check_ms = 0;
+    unsigned sent = 0;
+    while (csv_staged < csv_count) {
+        const csv_row_t *row = &csv_ring[(csv_head + csv_staged) % CSV_CAPACITY];
+        if (fputs(row->line, g_csv_fp) == EOF) {
+            csv_io_error(now_ms);
             return;
         }
-        fsync(fileno(g_csv_fp));
-        g_last_csv_flush_ms = now_ms;
-        g_last_csv_fsync_ms = now_ms;
+        csv_staged++;
+        sent++;
+    }
+
+    /* Commit replay immediately. Retain the normal sync interval on steady writes. */
+    if ((!write_row && sent) || sent > 1 || now_ms - g_last_csv_fsync_ms >= CSV_FSYNC_MS) {
+        if (!csv_sync()) {
+            csv_io_error(now_ms);
+            return;
+        }
+        if (sent > 1) fprintf(stderr, "[obd] csv recovered=%u dropped=%u\n", sent - 1, csv_dropped);
+        g_last_csv_flush_ms = g_last_csv_fsync_ms = now_ms;
     } else if (now_ms - g_last_csv_flush_ms >= CSV_FLUSH_MS) {
         if (fflush(g_csv_fp) != 0) {
-            csv_close();
-            pthread_mutex_lock(&g_lock);
-            g_tel.csv_active = 0;
-            g_tel.usb_mounted = 0;
-            pthread_mutex_unlock(&g_lock);
-            g_last_usb_check_ms = 0;
+            csv_io_error(now_ms);
             return;
         }
         g_last_csv_flush_ms = now_ms;
     }
+    log_dme_dtc_if_changed(&snap);
 
     pthread_mutex_lock(&g_lock);
-    g_tel.csv_rows++;
+    g_tel.csv_rows += sent;
     g_tel.csv_elapsed_sec = (int)((now_ms - g_tel.csv_start_ms) / 1000LL);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void usb_tick_and_log(int64_t now_ms, int write_row) {
+    if (write_row) {
+        pthread_mutex_lock(&g_lock);
+        telemetry_t sample = g_tel;
+        pthread_mutex_unlock(&g_lock);
+        csv_enqueue(now_ms, &sample);
+    }
+    csv_service(now_ms, write_row);
+    pthread_mutex_lock(&g_lock);
+    g_tel.csv_pending = csv_count;
+    g_tel.csv_dropped = csv_dropped;
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -1967,9 +2051,9 @@ static void *obd_thread_fn(void *arg) {
                     hz_win_start = t_now;
                     hz_win_cnt = 0;
                 }
-                usb_tick_and_log(t_now, 1);
+                usb_tick_and_log(now_mono_ms(), 1);
             } else {
-                usb_tick_and_log(t_now, 0);
+                usb_tick_and_log(now_mono_ms(), 0);
             }
 
             if (fail_streak >= 4) {
@@ -2013,6 +2097,8 @@ static void *obd_thread_fn(void *arg) {
     }
 
     csv_close();
+    if (csv_count || csv_dropped)
+        fprintf(stderr, "[obd] csv shutdown unsaved=%u dropped=%u\n", csv_count, csv_dropped);
     return NULL;
 }
 
@@ -2052,6 +2138,14 @@ static void parse_mcu_query(const char *qs) {
         if (klen == 3 && strncmp(p, "spd", 3) == 0) {
             double v = strtod(val, NULL);
             if (isfinite(v) && v >= 0.0 && v <= 400.0) { g_tel.mcu_speed_kmh = (int)v; g_tel.mcu_valid = 1; }
+        } else if (klen == 4 && strncmp(p, "tach", 4) == 0) {
+            char *end;
+            double v = strtod(val, &end);
+            g_tel.cluster_rpm_ms = 0;
+            if (end != val && !*end && isfinite(v) && v >= 0 && v <= 10000) {
+                g_tel.cluster_rpm = (int)v;
+                g_tel.cluster_rpm_ms = now_mono_ms();
+            }
         } else if (klen == 4 && strncmp(p, "gear", 4) == 0) {
             snprintf(g_tel.mcu_gear, sizeof(g_tel.mcu_gear), "%.7s", val);
             g_tel.mcu_valid = 1;
@@ -2145,6 +2239,7 @@ static int format_live_json(char *buf, size_t sz) {
         "\"atf_ok\":%d,\"atf_t\":%.1f,\"atf_max\":%.1f,\"tcc\":%d,\"egs_gear\":%d,\"egs_in\":%d,\"egs_out\":%d,"
         "\"cl_ok\":%d,\"cl_p\":[%d,%d,%d,%d,%d],\"cl_t\":[%d,%d,%d,%d,%d],"
         "\"usb_ok\":%d,\"usb_pct\":%.1f,\"usb_free_gb\":%.2f,\"usb_tot_gb\":%.2f,"
+        "\"csv_pending\":%u,\"csv_dropped\":%u,"
         "\"usb_rot\":%d,\"csv_ok\":%d,\"csv_full\":%d,\"csv_rows\":%u,\"csv_sec\":%d,\"csv_name\":\"%s\","
         "\"dtc_ok\":%d,\"dtc_cnt\":%d,\"dtc_act\":%d,\"dtc_codes\":\"%s\","
         "\"batt_soc_ok\":%d,\"batt_soc\":%d,\"batt_soh_ok\":%d,\"batt_soh\":%d,\"batt_cap_ah\":%d}",
@@ -2181,7 +2276,7 @@ static int format_live_json(char *buf, size_t sz) {
         t.clutch_valid, t.clutch_p[0], t.clutch_p[1], t.clutch_p[2], t.clutch_p[3], t.clutch_p[4],
         t.clutch_t[0], t.clutch_t[1], t.clutch_t[2], t.clutch_t[3], t.clutch_t[4],
         t.usb_mounted, safe_f(t.usb_pct, 0), safe_f(t.usb_free_gb, 0), safe_f(t.usb_total_gb, 0),
-        t.usb_rotated_cnt, t.csv_active, t.csv_full_stop, t.csv_rows, t.csv_elapsed_sec, t.csv_name,
+        t.csv_pending, t.csv_dropped, t.usb_rotated_cnt, t.csv_active, t.csv_full_stop, t.csv_rows, t.csv_elapsed_sec, t.csv_name,
         t.dtc_ok, t.dtc_cnt, t.dtc_active_cnt, t.dtc_codes,
         t.batt_soc_ok, t.batt_soc_pct, t.batt_soh_ok, t.batt_soh_pct, t.batt_cap_ah);
 }

@@ -303,6 +303,12 @@ def main():
         )
     assert bin_path.is_file(), f"Missing {bin_path}"
 
+    with tempfile.TemporaryDirectory(prefix="bmw_csv_test_") as td:
+        probe = Path(td) / "test_csv_recovery"
+        subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-pthread",
+                        str(here / "test_csv_recovery.c"), "-lm", "-o", str(probe)], check=True)
+        subprocess.run([str(probe)], cwd=td, check=True)
+
     mock = MockThorServer()
     mock.inject_stale_59_once = True
     # Pick a free local HTTP port
@@ -322,7 +328,7 @@ def main():
             for _ in range(40):
                 time.sleep(0.1)
                 try:
-                    url = f"http://127.0.0.1:{http_port}/live.json?spd=162&gear=M5&mode=SPORT%2B&fuel=56&odo=150000&out=14.5&rtc=20261128_184512"
+                    url = f"http://127.0.0.1:{http_port}/live.json?spd=162&tach=2000&gear=M5&mode=SPORT%2B&fuel=56&odo=150000&out=14.5&rtc=20261128_184512"
                     with urllib.request.urlopen(url, timeout=1.0) as r:
                         data = json.loads(r.read().decode())
                         if data.get("dme_ok") and data.get("egs_ok") and data.get("csv_rows", 0) >= 3:
@@ -399,6 +405,7 @@ def main():
             idx_dtc_cnt = hdr.index("dme_dtc_cnt")
             idx_dtc = hdr.index("dme_dtc")
             idx_soc = hdr.index("batt_soc_pct")
+            assert any(row.split(",")[hdr.index("cluster_rpm")] == "2000" for row in lines[1:])
             idx_soh = hdr.index("batt_soh_pct")
             assert lines[-1].split(",")[idx_dtc_cnt] == "2", f"Bad CSV dme_dtc_cnt: {lines[-1]}"
             assert lines[-1].split(",")[idx_dtc] == "118402;135704", f"Bad CSV dme_dtc: {lines[-1]}"
