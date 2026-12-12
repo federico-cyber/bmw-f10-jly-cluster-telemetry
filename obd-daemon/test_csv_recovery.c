@@ -45,6 +45,9 @@ static void test_age(void) {
     assert(!t.acquired_ms[AGE_MAF]);
     apply_slow_dme_did(&t, 0x4A32, bytes, 2);
     assert(t.acquired_ms[AGE_ROUGH_C3] && !t.acquired_ms[AGE_ROUGH_C2]);
+    t.acquired_ms[AGE_DME_DTC] = 500;
+    t.acquired_ms[AGE_BATT_SOC] = 500;
+    t.acquired_ms[AGE_BATT_SOH] = 500;
     t.acquired_ms[AGE_SPEED] = 1001;
     t.acquired_ms[AGE_CLUSTER_RPM] = 100;
     csv_enqueue(1000, &t);
@@ -55,7 +58,7 @@ static void test_age(void) {
         field = strtok(NULL, ",");
         assert(field && age_names[i]);
         if (i == AGE_SPEED) assert(atoi(field) == 0);
-        if (i == AGE_MAF) assert(atoi(field) == -1);
+        if (i == AGE_MAF || i == AGE_BATT_SOC || i == AGE_BATT_SOH || i == AGE_DME_DTC) assert(atoi(field) == -1);
         if (i == AGE_CLUSTER_RPM) assert(atoi(field) == 900);
     }
     assert(!strtok(NULL, ","));

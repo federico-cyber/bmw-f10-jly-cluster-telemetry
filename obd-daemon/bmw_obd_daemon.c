@@ -1236,7 +1236,10 @@ static void csv_enqueue(int64_t now_ms, const telemetry_t *sample) {
 
     for (int i = 0; i < AGE_COUNT && written >= 0 && (size_t)written < sizeof(row->line); i++) {
         int64_t stamp = sample->acquired_ms[i];
-        if (i == AGE_EGS_GEAR && sample->egs_gear < 0) stamp = 0;
+        if ((i == AGE_EGS_GEAR && sample->egs_gear < 0) ||
+            (i == AGE_DME_DTC && !sample->dtc_ok) ||
+            (i == AGE_BATT_SOC && !sample->batt_soc_ok) ||
+            (i == AGE_BATT_SOH && !sample->batt_soh_ok)) stamp = 0;
         /* MCU data can arrive while the sampling thread waits for g_lock. */
         int64_t age = !stamp ? -1 : (now_ms > stamp ? now_ms - stamp : 0);
         int n = snprintf(row->line + written, sizeof(row->line) - written,
