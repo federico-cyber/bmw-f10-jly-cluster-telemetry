@@ -21,6 +21,8 @@ build-aarch64:
 	CROSS_CC="$(CROSS_CC)" CROSS_OBJDUMP="$(CROSS_OBJDUMP)" bash obd-daemon/build_shift_play.sh
 
 test-daemon: build-x86
+	@set -e; probe=$$(mktemp); trap 'rm -f "$${probe:?}"' EXIT; \
+	$(CC) $(CFLAGS_COMMON) -pthread obd-daemon/test_schedule.c -lm -o "$$probe"; "$$probe"
 	python3 obd-daemon/test_daemon.py
 
 test-shift-play:

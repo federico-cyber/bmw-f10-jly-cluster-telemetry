@@ -1130,7 +1130,7 @@ Item {
         }
         try {
             var id = Number(Funcs.restore_properity("clusterStyleId", 99));
-            selectedStyle = (id === 96 || id === 97 || id === 98) ? id : 99;
+            selectedStyle = LoggingState.restoredStyle(id);
         } catch (e) {
             selectedStyle = 99;
         }

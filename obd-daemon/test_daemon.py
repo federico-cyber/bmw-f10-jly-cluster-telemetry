@@ -331,7 +331,7 @@ def main():
                     url = f"http://127.0.0.1:{http_port}/live.json?spd=162&tach=2000&gear=M5&mode=SPORT%2B&fuel=56&odo=150000&out=14.5&rtc=20261128_184512"
                     with urllib.request.urlopen(url, timeout=1.0) as r:
                         data = json.loads(r.read().decode())
-                        if data.get("dme_ok") and data.get("egs_ok") and data.get("csv_rows", 0) >= 3:
+                        if data.get("dme_ok") and data.get("egs_ok") and data.get("csv_rows", 0) >= 3 and data.get("egs_gear") == 5:
                             break
                 except Exception:
                     pass
@@ -378,6 +378,15 @@ def main():
                 f"Expected /live.json 4s peak hold -5.8 deg, got {hold_data['corr']}"
             )
 
+            assert data["egs_gear"] == 5
+            mock.set_did(0xDA2E, None)
+            for _ in range(40):
+                time.sleep(0.1)
+                with urllib.request.urlopen(url, timeout=1.0) as response:
+                    if json.load(response)["egs_gear"] == -1:
+                        break
+            else:
+                raise AssertionError("Rejected gear was still reported")
             # Test /reset endpoint
             with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/reset", timeout=1.0) as r:
                 rj = json.loads(r.read().decode())
@@ -395,6 +404,16 @@ def main():
             print(f"CSV OK: {csvs[0].name} ({len(lines)} lines)")
             assert len(lines) >= 6
             hdr = lines[0].split(",")
+            assert len(hdr) == len(set(hdr)) and all(len(row.split(",")) == len(hdr) for row in lines)
+            for name in ("rpm", "rough_c6", "maf", "egs_gear", "cluster_rpm", "batt_soc"):
+                assert name + "_age_ms" in hdr
+            assert any(int(row.split(",")[hdr.index("rpm_age_ms")]) >= 0 for row in lines[1:])
+            rows = [dict(zip(hdr, line.split(","))) for line in lines[1:]]
+            assert rows[0]["egs_gear"] == rows[0]["egs_gear_age_ms"] == "-1"
+            assert any(row["egs_gear"] == "5" and int(row["egs_gear_age_ms"]) >= 0 for row in rows)
+            assert rows[-1]["egs_gear"] == rows[-1]["egs_gear_age_ms"] == "-1"
+            assert any(float(row["maf_kgh"]) == 82 and int(row["maf_age_ms"]) >= 0 for row in rows)
+            assert any(float(row["rough_c1"]) == 0.063 and int(row["rough_c1_age_ms"]) >= 0 for row in rows)
             idx_corr5 = hdr.index("corr_c5")
             idx_clc = hdr.index("cl_c_mbar")
             idx_gear = hdr.index("gear")

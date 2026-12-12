@@ -405,7 +405,6 @@ Item {
     // Flash / UI state
     property bool shiftFlashOn: true
     property bool recDotOn: true
-    readonly property bool parked: g !== null && g.gearString === "P" && Number(g.vehicleSpeed) === 0
     // Display the native setpoint, never the instantaneous road speed.
     readonly property bool limiter: !!g && Number(g.cruiseLimState) > 0
     readonly property bool cruiseOn: !!g && (Number(g.cruiseState) > 0 || Number(g.cruiseSetSpeedState) > 0)
@@ -422,7 +421,7 @@ Item {
     property int styleId: 99
     readonly property bool highIat: dmeLive && obdIatC >= 60
     readonly property bool leanUnderBoost: dmeLive && !obdLamCut && obdBoostBar > 0.70 && obdAfr > 13.5
-    readonly property bool compact: !highIat && !leanUnderBoost && styleId !== 99 && !heroAlertActive && !shiftFlashActive
+    readonly property bool compact: !highIat && !leanUnderBoost && (styleId === 97 || styleId === 98) && !heroAlertActive && !shiftFlashActive
         && !boostOvershootRed && !boostOvershootAmb && !oilPressWarnRaw && !cylAmb && !throttleCut
         && openDoorsText.length === 0 && !battIsRed && !battSocRed && !battSohRed
     property double lastBcClickMs: 0
@@ -576,6 +575,25 @@ Item {
         return "CSV: " + csvName;
     }
 
+    function acquisitionQuery() {
+        // Keep display fallbacks out of the logger. Zero can be a real reading.
+        function present(v) {
+            return v !== null && v !== undefined && v !== "" && isFinite(Number(v));
+        }
+        if (!g) return "?tach=-1";
+        var fields = ["tach=" + (present(g.tachoSpeed) ? Number(g.tachoSpeed) : -1)];
+        if (present(g.vehicleSpeed) && Number(g.vehicleSpeed) >= 0) fields.push("spd=" + liveSpeed);
+        if (g.gearString) fields.push("gear=" + encodeURIComponent(liveGear));
+        if (driveModeStr && driveModeStr !== "NONE") fields.push("mode=" + encodeURIComponent(driveModeStr));
+        if (present(g.fuelPercentage) && fuelValid) fields.push("fuel=" + rawFuelPct);
+        if (present(g.odo) && odoValid) fields.push("odo=" + Math.round(rawOdo));
+        if (present(g.outSideTemp) && outTempValid) fields.push("out=" + rawOutTemp.toFixed(1));
+        if (present(g.oilPressurePercentage) && mcuOilPressValid) fields.push("oil_p=" + rawMcuOilPressPct);
+        var rtc = buildRtcToken();
+        if (rtc.length) fields.push("rtc=" + encodeURIComponent(rtc));
+        return "?" + fields.join("&");
+    }
+
     function pollObdDaemon() {
         var now = Date.now();
         if (obdReqInFlight) {
@@ -586,16 +604,7 @@ Item {
         obdReqSentMs = now;
         var generation = ++requestGeneration;
 
-        var rtcTok = buildRtcToken();
-        var qs = "?spd=" + liveSpeed
-            + "&tach=" + (g && isFinite(Number(g.tachoSpeed)) ? Number(g.tachoSpeed) : -1)
-            + "&gear=" + encodeURIComponent(liveGear)
-            + "&mode=" + encodeURIComponent(driveModeStr || "NONE")
-            + "&fuel=" + (fuelValid ? rawFuelPct : 0)
-            + "&odo=" + (odoValid ? Math.round(rawOdo) : 0)
-            + "&out=" + (outTempValid ? rawOutTemp.toFixed(1) : "0")
-            + "&oil_p=" + (mcuOilPressValid ? rawMcuOilPressPct : 0)
-            + (rtcTok.length > 0 ? ("&rtc=" + encodeURIComponent(rtcTok)) : "");
+        var qs = acquisitionQuery();
 
         try {
             var xhr = new XMLHttpRequest();
@@ -858,7 +867,7 @@ Item {
     }
 
     // =========================================================================
-    // VISUAL LAYER — LOGGING v5.1.0 (1920 x 720, Pure Black High Contrast)
+    // VISUAL LAYER — LOGGING v5.2.0 (1920 x 720, Pure Black High Contrast)
     // =========================================================================
     Rectangle {
         anchors.fill: parent
@@ -1224,9 +1233,8 @@ Item {
         id: roadStyle
         y: 168
         visible: root.compact
-        sourceComponent: root.styleId === 96 ? mhdStyle : root.styleId === 97 ? dailyStyle : (root.styleId === 98 ? sportStyle : null)
+        sourceComponent: root.styleId === 97 ? dailyStyle : (root.styleId === 98 ? sportStyle : null)
     }
-    Component { id: mhdStyle; MhdTheme { dash: root } }
     Component { id: dailyStyle; DailyTheme { dash: root } }
     Component { id: sportStyle; SportTheme { dash: root } }
 
@@ -1239,6 +1247,17 @@ Item {
         border.width: 1
         border.color: showResetToast ? "#22C55E" : "#323232"
 
+        // A single, fixed MHD indicator stays visible during alerts and peak resets.
+        Text {
+            objectName: "mhdBadge"
+            x: 226; width: 190; anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
+            text: "MHD  " + root.mapText
+            font.family: fLabel; font.pixelSize: 20
+            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
+            color: root.mapText === "MAP —" ? "#AEBBC7" : "#51DCFF"
+        }
+
         Row {
             visible: !showResetToast
             anchors.fill: parent
@@ -1246,24 +1265,17 @@ Item {
             spacing: 0
 
             Text {
-                width: 260; anchors.verticalCenter: parent.verticalCenter
+                width: 400; rightPadding: 190; anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideRight
                 text: "ODO " + (odoValid ? (formatThousands(rawOdo) + " km") : "------")
                 color: "#D4D4D4"; font.family: fLabel; font.pixelSize: 14; font.letterSpacing: 0.8
-            }
-            Item {
-                width: 140; height: 34; anchors.verticalCenter: parent.verticalCenter
-                Text {
-                    anchors.centerIn: parent
-                    text: mapText; font.family: fLabel; font.pixelSize: 20
-                    color: mapText === "MAP —" ? "#AEBBC7" : "#51DCFF"
-                }
             }
             Item {
                 width: 300; height: 34; anchors.verticalCenter: parent.verticalCenter
                 Text {
                     visible: !(dtcHasErrors && maintHasAlert)
                     anchors.centerIn: parent
-                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.1.0   /   " + (!compact ? "LOGGING" : styleId === 96 ? "MHD+" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
+                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.2.0   /   " + (!compact ? "LOGGING" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
                     color: "#B8B8B8"; font.family: fLabel; font.pixelSize: 14; font.letterSpacing: 0.8
                 }
                 Rectangle {

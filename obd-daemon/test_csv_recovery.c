@@ -36,7 +36,37 @@ static int probe_fflush(FILE *fp) {
     return fflush(fp);
 }
 
+static void test_age(void) {
+    telemetry_t t = { .egs_gear = -1 };
+    uint8_t bytes[] = {0, 40};
+    apply_fast_did(&t, DID_RPM, bytes, 500);
+    apply_fast_did(&t, DID_RPM, bytes, 800);
+    apply_slow_dme_did(&t, 0x4ABC, bytes, 1);
+    assert(!t.acquired_ms[AGE_MAF]);
+    apply_slow_dme_did(&t, 0x4A32, bytes, 2);
+    assert(t.acquired_ms[AGE_ROUGH_C3] && !t.acquired_ms[AGE_ROUGH_C2]);
+    t.acquired_ms[AGE_DME_DTC] = 500;
+    t.acquired_ms[AGE_BATT_SOC] = 500;
+    t.acquired_ms[AGE_BATT_SOH] = 500;
+    t.acquired_ms[AGE_SPEED] = 1001;
+    t.acquired_ms[AGE_CLUSTER_RPM] = 100;
+    csv_enqueue(1000, &t);
+    char *field = strtok(csv_ring[0].line, ",");
+    for (int i = 0; i < 98; i++) field = strtok(NULL, ",");
+    assert(field && atoi(field) == 200);
+    for (int i = 1; i < AGE_COUNT; i++) {
+        field = strtok(NULL, ",");
+        assert(field && age_names[i]);
+        if (i == AGE_SPEED) assert(atoi(field) == 0);
+        if (i == AGE_MAF || i == AGE_BATT_SOC || i == AGE_BATT_SOH || i == AGE_DME_DTC) assert(atoi(field) == -1);
+        if (i == AGE_CLUSTER_RPM) assert(atoi(field) == 900);
+    }
+    assert(!strtok(NULL, ","));
+    csv_count = 0;
+}
+
 int main(void) {
+    test_age();
     strcpy(g_usb_override, "usb");
     strcpy(g_tel.mcu_rtc, "20261212_074312");
     g_sim_rtc_1970 = 1;
@@ -63,7 +93,7 @@ int main(void) {
     assert(g_tel.csv_pending == 0 && g_tel.csv_dropped == 0);
     FILE *fp = fopen(g_csv_fullpath, "r");
     assert(fp);
-    char line[2048];
+    static char line[4096];
     assert(fgets(line, sizeof(line), fp) && !strncmp(line, "ts_ms,", 6));
     for (int speed = 22; speed <= 72; speed++) {
         assert(fgets(line, sizeof(line), fp));
@@ -127,7 +157,7 @@ int main(void) {
     fail_sync = 1;
     usb_tick_and_log(117600, 1);
     assert(!fail_sync && !g_tel.csv_active && g_tel.csv_pending == 3);
-    char expected[3][1024];
+    static char expected[3][sizeof(csv_ring[0].line)];
     for (unsigned i = 0; i < 3; i++)
         strcpy(expected[i], csv_ring[(csv_head + i) % CSV_CAPACITY].line);
     usleep(20000);
