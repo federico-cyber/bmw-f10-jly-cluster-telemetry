@@ -1,4 +1,4 @@
-# Cluster styles · v5.1.0
+# Cluster styles · v5.2.0
 
 Choose a separate style in Vehicle → Style. Switching between these entries keeps one telemetry session. Returning to a stock style stops it and releases THOR. The four-press shortcut still opens LOGGING from stock. No new BC gesture is registered. Only LOGGING handles the existing double-press peak reset. All styles retain the top strip and switch to full instruments on critical alerts.
 
@@ -8,17 +8,16 @@ The following Qt renders use synthetic inputs. Vehicle speed is 84 km/h and the 
 ![Daily](Daily.png)
 
 ## Sport
-![Sport with simulated MAP 2](Sport.png)
-
-MAP 2 is a test fixture. Current production output is MAP — until the source can be verified. No active slot is inferred from RPM.
-
-## MHD+
-![MHD parked reference](Mhd.png)
-
-This view shows a reference card only while stationary in P. It does not command a map switch. The [MHD+ guide](https://mhd-tuning.atlassian.net/wiki/spaces/MFS2/pages/11763743/MHD%2BSuite) describes the SET/LIM controls and the Current Map channel. Capture cluster_rpm and rpm together for comparison. The former is a sampled display input (-1 if unavailable), not a direct observation of the engine map.
+![Sport](Sport.png)
 
 ## Logging
 ![Logging](Logging.png)
+
+## MHD in all three styles
+
+The footer keeps the MHD map indicator in the same position, including during alerts and peak resets. A previous MHD+ style selection opens Daily. No new control is assigned to BC.
+
+The display shows **MHD MAP —** pending a verified source for the active slot. The [MHD+ guide](https://mhd-tuning.atlassian.net/wiki/spaces/MFS2/pages/11763743/MHD%2BSuite) describes the Current Map channel. Capture cluster_rpm and rpm together for comparison. The former is a sampled display input (-1 if unavailable). RPM alone cannot confirm the active map. The cluster sends no map switch commands.
 
 ## Host verification
 

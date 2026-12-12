@@ -99,7 +99,174 @@ static int16_t rd_i16_be(const uint8_t *p) {
  * Shared Telemetry State (protected by g_lock)
  * ============================================================================ */
 
+enum {
+    DID_RPM = 0,
+    DID_AMBIENT,
+    DID_BOOST_PRE,
+    DID_MAP,
+    DID_BOOST_TGT,
+    DID_WGDC,
+    DID_THROTTLE,
+    DID_PEDAL,
+    DID_COOLANT,
+    DID_OIL_TEMP,
+    DID_OIL_PRESS,
+    DID_OIL_PRESS_TGT,
+    DID_IAT,
+    DID_HPFP,
+    DID_HPFP_TGT,
+    DID_LAMBDA,
+    DID_LAMBDA_TGT,
+    DID_BATT_IBS,
+    DID_KNOCK_FLAG,
+    DID_MISF_TOT,
+    /* Chunk 2 (indices 20..37) */
+    DID_THROTTLE_REQ,
+    DID_LPFP,
+    DID_STFT,
+    DID_LTFT,
+    DID_TORQUE,
+    DID_REL_LOAD,
+    DID_TIMING_C1,
+    DID_TIMING_C5,
+    DID_TIMING_C3,
+    DID_TIMING_C6,
+    DID_TIMING_C2,
+    DID_TIMING_C4,
+    DID_MISF_C1,
+    DID_MISF_C2,
+    DID_MISF_C3,
+    DID_MISF_C4,
+    DID_MISF_C5,
+    DID_MISF_C6,
+    FAST_DID_COUNT,
+    AGE_ROUGH_C1 = FAST_DID_COUNT,
+    AGE_ROUGH_C2,
+    AGE_ROUGH_C3,
+    AGE_ROUGH_C4,
+    AGE_ROUGH_C5,
+    AGE_ROUGH_C6,
+    AGE_SPARK_C1,
+    AGE_SPARK_C2,
+    AGE_SPARK_C3,
+    AGE_SPARK_C4,
+    AGE_SPARK_C5,
+    AGE_SPARK_C6,
+    AGE_KREF_C1,
+    AGE_KREF_C2,
+    AGE_KREF_C3,
+    AGE_KREF_C4,
+    AGE_KREF_C5,
+    AGE_KREF_C6,
+    AGE_OIL_PWM,
+    AGE_WPUMP_RPM,
+    AGE_WPUMP_TEMP,
+    AGE_MAF,
+    AGE_BATT_SOC,
+    AGE_BATT_SOH,
+    AGE_ATF_TEMP,
+    AGE_TCC,
+    AGE_EGS_GEAR,
+    AGE_EGS_RPM,
+    AGE_CLUTCH_PRESSURE,
+    AGE_CLUTCH_TIME,
+    AGE_DME_DTC,
+    AGE_SPEED,
+    AGE_GEAR,
+    AGE_DRIVE_MODE,
+    AGE_FUEL,
+    AGE_ODO,
+    AGE_OUT_TEMP,
+    AGE_MCU_OIL_PRESS,
+    AGE_RTC,
+    AGE_CLUSTER_RPM,
+    AGE_COUNT
+};
+
+/* One column per acquisition source. Shared payloads share a timestamp. */
+static const char *const age_names[AGE_COUNT] = {
+    [DID_RPM] = "rpm",
+    [DID_AMBIENT] = "ambient",
+    [DID_BOOST_PRE] = "boost_pre",
+    [DID_MAP] = "map",
+    [DID_BOOST_TGT] = "boost_tgt",
+    [DID_WGDC] = "wgdc",
+    [DID_THROTTLE] = "throttle",
+    [DID_PEDAL] = "pedal",
+    [DID_COOLANT] = "coolant",
+    [DID_OIL_TEMP] = "oil_temp",
+    [DID_OIL_PRESS] = "oil_press",
+    [DID_OIL_PRESS_TGT] = "oil_press_tgt",
+    [DID_IAT] = "iat",
+    [DID_HPFP] = "hpfp",
+    [DID_HPFP_TGT] = "hpfp_tgt",
+    [DID_LAMBDA] = "lambda",
+    [DID_LAMBDA_TGT] = "lambda_tgt",
+    [DID_BATT_IBS] = "batt_ibs",
+    [DID_KNOCK_FLAG] = "knock_flag",
+    [DID_MISF_TOT] = "misf_tot",
+    [DID_THROTTLE_REQ] = "throttle_req",
+    [DID_LPFP] = "lpfp",
+    [DID_STFT] = "stft",
+    [DID_LTFT] = "ltft",
+    [DID_TORQUE] = "torque",
+    [DID_REL_LOAD] = "rel_load",
+    [DID_TIMING_C1] = "timing_c1",
+    [DID_TIMING_C5] = "timing_c5",
+    [DID_TIMING_C3] = "timing_c3",
+    [DID_TIMING_C6] = "timing_c6",
+    [DID_TIMING_C2] = "timing_c2",
+    [DID_TIMING_C4] = "timing_c4",
+    [DID_MISF_C1] = "misf_c1",
+    [DID_MISF_C2] = "misf_c2",
+    [DID_MISF_C3] = "misf_c3",
+    [DID_MISF_C4] = "misf_c4",
+    [DID_MISF_C5] = "misf_c5",
+    [DID_MISF_C6] = "misf_c6",
+    [AGE_ROUGH_C1] = "rough_c1",
+    [AGE_ROUGH_C2] = "rough_c2",
+    [AGE_ROUGH_C3] = "rough_c3",
+    [AGE_ROUGH_C4] = "rough_c4",
+    [AGE_ROUGH_C5] = "rough_c5",
+    [AGE_ROUGH_C6] = "rough_c6",
+    [AGE_SPARK_C1] = "spark_c1",
+    [AGE_SPARK_C2] = "spark_c2",
+    [AGE_SPARK_C3] = "spark_c3",
+    [AGE_SPARK_C4] = "spark_c4",
+    [AGE_SPARK_C5] = "spark_c5",
+    [AGE_SPARK_C6] = "spark_c6",
+    [AGE_KREF_C1] = "kref_c1",
+    [AGE_KREF_C2] = "kref_c2",
+    [AGE_KREF_C3] = "kref_c3",
+    [AGE_KREF_C4] = "kref_c4",
+    [AGE_KREF_C5] = "kref_c5",
+    [AGE_KREF_C6] = "kref_c6",
+    [AGE_OIL_PWM] = "oil_pwm",
+    [AGE_WPUMP_RPM] = "wpump_rpm",
+    [AGE_WPUMP_TEMP] = "wpump_temp",
+    [AGE_MAF] = "maf",
+    [AGE_BATT_SOC] = "batt_soc",
+    [AGE_BATT_SOH] = "batt_soh",
+    [AGE_ATF_TEMP] = "atf_temp",
+    [AGE_TCC] = "tcc",
+    [AGE_EGS_GEAR] = "egs_gear",
+    [AGE_EGS_RPM] = "egs_rpm",
+    [AGE_CLUTCH_PRESSURE] = "clutch_pressure",
+    [AGE_CLUTCH_TIME] = "clutch_time",
+    [AGE_DME_DTC] = "dme_dtc",
+    [AGE_SPEED] = "speed",
+    [AGE_GEAR] = "gear",
+    [AGE_DRIVE_MODE] = "drive_mode",
+    [AGE_FUEL] = "fuel",
+    [AGE_ODO] = "odo",
+    [AGE_OUT_TEMP] = "out_temp",
+    [AGE_MCU_OIL_PRESS] = "mcu_oil_press",
+    [AGE_RTC] = "rtc",
+    [AGE_CLUSTER_RPM] = "cluster_rpm",
+};
+
 typedef struct {
+    int64_t acquired_ms[AGE_COUNT];
     /* Connection & health */
     int thor_ok;
     int dme_ok;
@@ -189,7 +356,6 @@ typedef struct {
     int mcu_valid;
     int mcu_speed_kmh;
     int cluster_rpm;
-    int64_t cluster_rpm_ms;
     char mcu_gear[8];
     char mcu_mode[16];
     int mcu_fuel_pct;
@@ -240,49 +406,6 @@ static int g_sim_rtc_1970 = 0;
  * DME Fast Block Specification (0xF300 — max 40 DIDs, 2 chunks of 19/18)
  * ============================================================================ */
 
-enum {
-    DID_RPM = 0,
-    DID_AMBIENT,
-    DID_BOOST_PRE,
-    DID_MAP,
-    DID_BOOST_TGT,
-    DID_WGDC,
-    DID_THROTTLE,
-    DID_PEDAL,
-    DID_COOLANT,
-    DID_OIL_TEMP,
-    DID_OIL_PRESS,
-    DID_OIL_PRESS_TGT,
-    DID_IAT,
-    DID_HPFP,
-    DID_HPFP_TGT,
-    DID_LAMBDA,
-    DID_LAMBDA_TGT,
-    DID_BATT_IBS,
-    DID_KNOCK_FLAG,
-    DID_MISF_TOT,
-    /* Chunk 2 (indices 20..37) */
-    DID_THROTTLE_REQ,
-    DID_LPFP,
-    DID_STFT,
-    DID_LTFT,
-    DID_TORQUE,
-    DID_REL_LOAD,
-    DID_TIMING_C1,
-    DID_TIMING_C5,
-    DID_TIMING_C3,
-    DID_TIMING_C6,
-    DID_TIMING_C2,
-    DID_TIMING_C4,
-    DID_MISF_C1,
-    DID_MISF_C2,
-    DID_MISF_C3,
-    DID_MISF_C4,
-    DID_MISF_C5,
-    DID_MISF_C6,
-    FAST_DID_COUNT
-};
-
 #define CHUNK1_COUNT 20
 
 typedef struct {
@@ -332,18 +455,54 @@ static const did_spec_t g_fast_dids[FAST_DID_COUNT] = {
     [DID_MISF_C6]      = { 0x4B32, 2 },
 };
 
-/* Slow DME health DIDs (interleaved 1 per ~15 fast ticks) */
+/* Background health readings: one every 20 ticks, 320 ticks per DID. */
 static const uint16_t g_slow_dme_dids[] = {
-    0x4A30, 0x4A31, 0x4A32, 0x4A33, 0x4A34, 0x4A35, /* RoughRun C1..C6 */
     0x58B1, 0x58B5, 0x58B3, 0x58B6, 0x58B2, 0x58B4, /* SparkBurn C1..C6 */
     0x4A37, 0x4A38, 0x4A39, 0x4A3A, 0x4A3B, 0x4A3C, /* KnockRef C1..C6 */
     0x4AAA, /* Oil solenoid PWM */
     0x58EA, /* Water pump RPM */
     0x58EC, /* Water pump Temp */
-    0x4ABC, /* MAF kg/h */
     0x5916, /* Battery relative SoC % */
 };
 #define SLOW_DME_COUNT (sizeof(g_slow_dme_dids) / sizeof(g_slow_dme_dids[0]))
+
+/* Disjoint odd slots leave even ticks for the fast chunk-2 fallback. No
+ * catch-up bursts after a slow reply. Actual wall-clock periods vary. */
+static uint16_t scheduled_dme(uint32_t tick) {
+    switch (tick % 20) {
+    case 1: return 0x4ABC;                           /* MAF */
+    case 5: case 15: return 0x4A30 + (tick / 10) % 6; /* RoughRun */
+    case 7: return g_slow_dme_dids[(tick / 20) % SLOW_DME_COUNT];
+    default: return 0;
+    }
+}
+
+/* Log transitions only. A timeout does not set the response length. */
+static void priority_result(int64_t *retry, uint16_t did, int valid, int rc,
+                            const uint8_t *resp, size_t len, int64_t now) {
+    if (valid) {
+        if (*retry) fprintf(stderr, "[obd] DID %04X recovered\n", did);
+        *retry = 0;
+        return;
+    }
+    if (!*retry) {
+        if (rc != 1) len = 0;
+        int nrc = len >= 3 && resp[0] == 0x7F ? resp[2] : -1;
+        fprintf(stderr, "[obd] DID %04X unavailable rc=%d len=%zu nrc=%d retry=10s\n",
+                did, rc, len, nrc);
+    }
+    *retry = now + 10000;
+}
+
+static uint16_t scheduled_egs(uint32_t tick, int dme_alive, int gear_ready) {
+    static const uint16_t cycle[] = { 0xDA12, 0xDA22, 0xDA12, 0xDA2A };
+    if (!dme_alive) {
+        if (gear_ready && tick % 5 == 4) return 0xDA2E;
+        return cycle[tick % 5 == 4 ? 0 : tick % 5];
+    }
+    if (tick % 20 == 11 && gear_ready) return 0xDA2E;
+    return tick % 10 == 3 ? cycle[(tick / 10) % 4] : 0;
+}
 
 /* ============================================================================
  * TCP + BMW-FAST / CanAdapterElm Transport
@@ -620,6 +779,10 @@ static int thor_uds_req(int fd, uint8_t ecu, const uint8_t *req, size_t req_len,
             if (!(plen >= 1 && (resp[0] == exp_pos || (resp[0] == 0x7F && plen >= 3 && resp[1] == req[0])))) {
                 continue;
             }
+            /* A late positive reply to another ReadDataByIdentifier has
+             * the same SID. Never credit its data or timestamp to this DID. */
+            if (req_len == 3 && req[0] == 0x22 && resp[0] == 0x62 &&
+                (plen < 3 || memcmp(resp + 1, req + 1, 2) != 0)) continue;
             *resp_len = plen;
             return 1;
         }
@@ -743,9 +906,9 @@ static void apply_fast_did(telemetry_t *t, int idx, const uint8_t *p, int64_t no
     case DID_MISF_C4: t->misf_c[3] = rd_u16_be(p); break;
     case DID_MISF_C5: t->misf_c[4] = rd_u16_be(p); break;
     case DID_MISF_C6: t->misf_c[5] = rd_u16_be(p); break;
-    default: break;
+    default: return;
     }
-    (void)now_ms;
+    t->acquired_ms[idx] = now_ms;
 }
 
 static void recompute_derived(telemetry_t *t, int64_t now_ms) {
@@ -802,21 +965,34 @@ static void recompute_derived(telemetry_t *t, int64_t now_ms) {
 static void apply_slow_dme_did(telemetry_t *t, uint16_t did, const uint8_t *p, size_t plen) {
     if (did >= 0x4A30 && did <= 0x4A35 && plen >= 2) {
         t->rough_c[did - 0x4A30] = rd_i16_be(p) * 0.00631593;
+        t->acquired_ms[AGE_ROUGH_C1 + did - 0x4A30] = now_mono_ms();
     } else if (did >= 0x4A37 && did <= 0x4A3C && plen >= 2) {
         t->kref_c[did - 0x4A37] = rd_u16_be(p) * 0.00488281;
+        t->acquired_ms[AGE_KREF_C1 + did - 0x4A37] = now_mono_ms();
     } else if (did == 0x58B1 && plen >= 2) { t->spark_c[0] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C1] = now_mono_ms();
     } else if (did == 0x58B5 && plen >= 2) { t->spark_c[1] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C2] = now_mono_ms();
     } else if (did == 0x58B3 && plen >= 2) { t->spark_c[2] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C3] = now_mono_ms();
     } else if (did == 0x58B6 && plen >= 2) { t->spark_c[3] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C4] = now_mono_ms();
     } else if (did == 0x58B2 && plen >= 2) { t->spark_c[4] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C5] = now_mono_ms();
     } else if (did == 0x58B4 && plen >= 2) { t->spark_c[5] = rd_u16_be(p) * 0.001;
+        t->acquired_ms[AGE_SPARK_C6] = now_mono_ms();
     } else if (did == 0x4AAA && plen >= 2) { t->oil_pwm_pct = rd_u16_be(p) * 0.00152588;
+        t->acquired_ms[AGE_OIL_PWM] = now_mono_ms();
     } else if (did == 0x58EA && plen >= 1) { t->wpump_rpm = p[0];
+        t->acquired_ms[AGE_WPUMP_RPM] = now_mono_ms();
     } else if (did == 0x58EC && plen >= 1) { t->wpump_temp_c = (double)p[0] - 50.0;
+        t->acquired_ms[AGE_WPUMP_TEMP] = now_mono_ms();
     } else if (did == 0x4ABC && plen >= 2) { t->maf_kgh = rd_u16_be(p) * 0.1;
+        t->acquired_ms[AGE_MAF] = now_mono_ms();
     } else if (did == 0x5916 && plen >= 1 && p[0] <= 200) {
         t->batt_soc_pct = (int)llround((double)p[0] * 0.5);
         t->batt_soc_ok = 1;
+        t->acquired_ms[AGE_BATT_SOC] = now_mono_ms();
     }
 }
 
@@ -826,20 +1002,27 @@ static void apply_egs_did(telemetry_t *t, uint16_t did, const uint8_t *p, size_t
         if (v >= -40.0 && v <= 200.0) {
             t->atf_temp_c = v;
             t->atf_valid = 1;
+            t->acquired_ms[AGE_ATF_TEMP] = now_mono_ms();
             if (v > t->atf_max_c) t->atf_max_c = v;
         }
     } else if (did == 0xDA22 && plen >= 2) {
         t->tcc_state = rd_u16_be(p);
+        t->acquired_ms[AGE_TCC] = now_mono_ms();
     } else if (did == 0xDA2E && plen >= 2) {
-        t->egs_gear = rd_u16_be(p);
+        int raw = rd_u16_be(p);
+        t->egs_gear = (raw <= 8 || raw == 10) ? raw : -1;
+        t->acquired_ms[AGE_EGS_GEAR] = t->egs_gear < 0 ? 0 : now_mono_ms();
     } else if (did == 0xDA2A && plen >= 4) {
         t->egs_in_rpm = rd_u16_be(p);
+        t->acquired_ms[AGE_EGS_RPM] = now_mono_ms();
         t->egs_out_rpm = rd_u16_be(p + 2);
     } else if (did == 0x413A && plen >= 10) {
         for (int i = 0; i < 5; i++) t->clutch_p[i] = rd_i16_be(p + i * 2);
+        t->acquired_ms[AGE_CLUTCH_PRESSURE] = now_mono_ms();
         t->clutch_valid = 1;
     } else if (did == 0x4140 && plen >= 10) {
         for (int i = 0; i < 5; i++) t->clutch_t[i] = rd_i16_be(p + i * 2);
+        t->acquired_ms[AGE_CLUTCH_TIME] = now_mono_ms();
         t->clutch_valid = 1;
     }
 }
@@ -976,7 +1159,7 @@ static int rotate_usb_logs_if_needed(const char *usb_dir, const char *active_ful
 #define CSV_WINDOW_MS 90000LL
 typedef struct {
     int64_t mono_ms;
-    char line[1024];
+    char line[2560];
 } csv_row_t;
 
 static csv_row_t csv_ring[CSV_CAPACITY];
@@ -1009,7 +1192,7 @@ static void csv_enqueue(int64_t now_ms, const telemetry_t *sample) {
         "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
         "%d,%d,%d,%d,"
         "%d,%d,%d,%d,%d,"
-        "%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d\n",
+        "%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d",
         (long long)now_epoch_ms(), sample->mcu_rtc[0] ? sample->mcu_rtc : "-",
         sample->dme_ok, sample->egs_ok,
         safe_f(sample->rpm, 0), sample->mcu_speed_kmh,
@@ -1049,8 +1232,17 @@ static void csv_enqueue(int64_t now_ms, const telemetry_t *sample) {
         (sample->dtc_ok && sample->dtc_csv[0]) ? sample->dtc_csv : "-",
         sample->batt_soc_ok ? sample->batt_soc_pct : -1,
         sample->batt_soh_ok ? sample->batt_soh_pct : -1,
-        sample->cluster_rpm_ms && now_ms - sample->cluster_rpm_ms <= 500 ? sample->cluster_rpm : -1);
+        sample->acquired_ms[AGE_CLUSTER_RPM] && now_ms - sample->acquired_ms[AGE_CLUSTER_RPM] <= 500 ? sample->cluster_rpm : -1);
 
+    for (int i = 0; i < AGE_COUNT && written >= 0 && (size_t)written < sizeof(row->line); i++) {
+        int64_t stamp = sample->acquired_ms[i];
+        if (i == AGE_EGS_GEAR && sample->egs_gear < 0) stamp = 0;
+        /* MCU data can arrive while the sampling thread waits for g_lock. */
+        int64_t age = !stamp ? -1 : (now_ms > stamp ? now_ms - stamp : 0);
+        int n = snprintf(row->line + written, sizeof(row->line) - written,
+                         ",%lld%s", (long long)age, i == AGE_COUNT - 1 ? "\n" : "");
+        written = n < 0 ? -1 : written + n;
+    }
     if (written < 0 || (size_t)written >= sizeof(row->line)) {
         csv_dropped++;
     } else {
@@ -1415,7 +1607,9 @@ static void csv_service(int64_t now_ms, int write_row) {
                 "kref_c1,kref_c2,kref_c3,kref_c4,kref_c5,kref_c6,"
                 "egs_gear,tcc,egs_in_rpm,egs_out_rpm,"
                 "cl_a_mbar,cl_b_mbar,cl_c_mbar,cl_d_mbar,cl_e_mbar,"
-                "cl_a_ms,cl_b_ms,cl_c_ms,cl_d_ms,cl_e_ms,fuel_pct,odo_km,dme_dtc_cnt,dme_dtc,batt_soc_pct,batt_soh_pct,cluster_rpm\n");
+                "cl_a_ms,cl_b_ms,cl_c_ms,cl_d_ms,cl_e_ms,fuel_pct,odo_km,dme_dtc_cnt,dme_dtc,batt_soc_pct,batt_soh_pct,cluster_rpm");
+        for (int i = 0; i < AGE_COUNT && hdr_written >= 0; i++)
+            hdr_written = fprintf(g_csv_fp, ",%s_age_ms%s", age_names[i], i == AGE_COUNT - 1 ? "\n" : "");
         if (hdr_written < 0 || !csv_sync()) {
             csv_io_error(now_ms);
             return;
@@ -1610,6 +1804,7 @@ static void apply_dme_dtcs(telemetry_t *t, const uint8_t *resp, size_t rlen, int
     }
 
     t->dtc_ok = 1;
+    t->acquired_ms[AGE_DME_DTC] = now_mono_ms();
     t->dtc_cnt = n;
     t->dtc_active_cnt = act_cnt;
     t->last_dtc_ms = now_ms;
@@ -1670,16 +1865,19 @@ static int poll_dme_battery(int fd, int log_detail) {
         if (soh >= 1 && soh <= 100) {
             g_tel.batt_soh_pct = soh;
             g_tel.batt_soh_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOH] = now_mono_ms();
             got_any = 1;
         }
         if (soc_cur <= 100) {
             g_tel.batt_soc_pct = soc_cur;
             g_tel.batt_soc_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOC] = now_mono_ms();
             got_soc = 1;
             got_any = 1;
         } else if (soc_fit <= 100) {
             g_tel.batt_soc_pct = soc_fit;
             g_tel.batt_soc_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOC] = now_mono_ms();
             got_soc = 1;
             got_any = 1;
         }
@@ -1694,6 +1892,7 @@ static int poll_dme_battery(int fd, int log_detail) {
             pthread_mutex_lock(&g_lock);
             g_tel.batt_soc_pct = (int)llround((double)bat_resp[3] * 0.5);
             g_tel.batt_soc_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOC] = now_mono_ms();
             pthread_mutex_unlock(&g_lock);
             got_soc = 1;
             got_any = 1;
@@ -1711,6 +1910,7 @@ static int poll_dme_battery(int fd, int log_detail) {
             pthread_mutex_lock(&g_lock);
             g_tel.batt_soc_pct = pct;
             g_tel.batt_soc_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOC] = now_mono_ms();
             pthread_mutex_unlock(&g_lock);
             got_soc = 1;
             got_any = 1;
@@ -1728,6 +1928,7 @@ static int poll_dme_battery(int fd, int log_detail) {
             pthread_mutex_lock(&g_lock);
             g_tel.batt_soc_pct = pct;
             g_tel.batt_soc_ok = 1;
+            g_tel.acquired_ms[AGE_BATT_SOC] = now_mono_ms();
             pthread_mutex_unlock(&g_lock);
             got_any = 1;
         }
@@ -1892,8 +2093,8 @@ static void *obd_thread_fn(void *arg) {
 
         /* Main live polling loop */
         uint32_t tick = 0;
-        size_t slow_idx = 0;
-        int egs_rot = 0;
+        int64_t gear_retry_ms = 0;
+        int64_t priority_retry_ms[7] = {0}; /* RoughRun 1..6 and MAF */
         int single_rot = 0;
         int fail_streak = 0;
         int64_t hz_win_start = now_mono_ms();
@@ -1912,9 +2113,10 @@ static void *obd_thread_fn(void *arg) {
                 if (rc < 0) { disc_reason = "blk_sock"; break; } /* socket died or stop */
                 if (rc == 1 && rlen >= 3 + block_exp_bytes && resp[0] == 0x62 && resp[1] == 0xF3 && resp[2] == 0x00) {
                     const uint8_t *p = resp + 3;
+                    int64_t received = now_mono_ms();
                     pthread_mutex_lock(&g_lock);
                     for (int i = 0; i < block_cnt; i++) {
-                        apply_fast_did(&g_tel, i, p, t_now);
+                        apply_fast_did(&g_tel, i, p, received);
                         p += g_fast_dids[i].len;
                     }
                     recompute_derived(&g_tel, t_now);
@@ -1943,7 +2145,7 @@ static void *obd_thread_fn(void *arg) {
                 if (rc < 0) { disc_reason = "blk_sock"; break; }
                 if (rc == 1 && rlen >= (size_t)(3 + g_fast_dids[idx].len) && resp[0] == 0x62) {
                     pthread_mutex_lock(&g_lock);
-                    apply_fast_did(&g_tel, idx, resp + 3, t_now);
+                    apply_fast_did(&g_tel, idx, resp + 3, now_mono_ms());
                     recompute_derived(&g_tel, t_now);
                     g_tel.dme_ok = 1;
                     g_tel.last_dme_ms = t_now;
@@ -1964,40 +2166,49 @@ static void *obd_thread_fn(void *arg) {
                 if (rc < 0) { disc_reason = "c2_sock"; break; }
                 if (rc == 1 && rlen >= (size_t)(3 + g_fast_dids[idx].len) && resp[0] == 0x62) {
                     pthread_mutex_lock(&g_lock);
-                    apply_fast_did(&g_tel, idx, resp + 3, t_now);
+                    apply_fast_did(&g_tel, idx, resp + 3, now_mono_ms());
                     recompute_derived(&g_tel, t_now);
                     pthread_mutex_unlock(&g_lock);
                 }
             }
 
-            /* Interleave EGS 8HP45 (every 10 ticks ~0.7s; oil temp 0xDA12 every other EGS turn) */
-            if (egs_alive && (tick % 10 == 3 || !dme_alive)) {
-                static const uint16_t egs_cycle[4] = { 0xDA12, 0xDA22, 0xDA12, 0xDA2A };
-                uint16_t edid = egs_cycle[egs_rot & 3];
-                egs_rot++;
+            uint16_t edid = scheduled_egs(tick, dme_alive, t_now >= gear_retry_ms);
+            if (egs_alive && edid) {
                 uint8_t re[3] = { 0x22, (uint8_t)(edid >> 8), (uint8_t)(edid & 0xFF) };
                 int rc = thor_uds_req(fd, 0x18, re, 3, resp, sizeof(resp), &rlen, 400);
                 if (rc < 0) { disc_reason = "egs_sock"; break; }
-                if (rc == 1 && rlen >= 5 && resp[0] == 0x62) {
+                if (rc == 1 && rlen >= (edid == 0xDA2A ? 7u : 5u) && resp[0] == 0x62) {
                     pthread_mutex_lock(&g_lock);
                     apply_egs_did(&g_tel, edid, resp + 3, rlen - 3);
                     g_tel.egs_ok = 1;
                     g_tel.last_egs_ms = t_now;
+                    int gear_valid = g_tel.egs_gear >= 0;
                     pthread_mutex_unlock(&g_lock);
+                    if (edid == 0xDA2E)
+                        priority_result(&gear_retry_ms, edid, gear_valid, rc, resp, rlen, now_mono_ms());
                     if (!dme_alive) { got_sample = 1; fail_streak = 0; consec_drops = 0; usleep(150000); }
-                } else if (!dme_alive) {
-                    fail_streak++;
+                } else {
+                    if (edid == 0xDA2E) {
+                        pthread_mutex_lock(&g_lock);
+                        g_tel.egs_gear = -1;
+                        pthread_mutex_unlock(&g_lock);
+                        priority_result(&gear_retry_ms, edid, 0, rc, resp, rlen, now_mono_ms());
+                    }
+                    if (!dme_alive) fail_streak++;
                 }
             }
 
-            /* Slow DME health DIDs (RoughRun, SparkBurn, KnockRef, OilPWM, WaterPump, MAF) every 15 ticks */
-            if (dme_alive && (tick % 15 == 7)) {
-                uint16_t sdid = g_slow_dme_dids[slow_idx % SLOW_DME_COUNT];
-                slow_idx++;
+            uint16_t sdid = scheduled_dme(tick);
+            int priority = sdid == 0x4ABC ? 6 :
+                (sdid >= 0x4A30 && sdid <= 0x4A35 ? sdid - 0x4A30 : -1);
+            if (dme_alive && sdid && (priority < 0 || t_now >= priority_retry_ms[priority])) {
                 uint8_t rs[3] = { 0x22, (uint8_t)(sdid >> 8), (uint8_t)(sdid & 0xFF) };
                 int rc = thor_uds_req(fd, 0x12, rs, 3, resp, sizeof(resp), &rlen, 350);
                 if (rc < 0) { disc_reason = "slow_sock"; break; }
-                if (rc == 1 && rlen >= 4 && resp[0] == 0x62) {
+                int valid = rc == 1 && rlen >= (priority < 0 ? 4u : 5u) && resp[0] == 0x62;
+                if (priority >= 0)
+                    priority_result(&priority_retry_ms[priority], sdid, valid, rc, resp, rlen, now_mono_ms());
+                if (valid) {
                     pthread_mutex_lock(&g_lock);
                     apply_slow_dme_did(&g_tel, sdid, resp + 3, rlen - 3);
                     pthread_mutex_unlock(&g_lock);
@@ -2083,6 +2294,7 @@ static void *obd_thread_fn(void *arg) {
         g_tel.thor_ok = 0;
         g_tel.dme_ok = 0;
         g_tel.egs_ok = 0;
+        g_tel.egs_gear = -1;
         g_tel.dtc_ok = 0;
         g_tel.batt_soc_ok = 0;
         g_tel.batt_soh_ok = 0;
@@ -2136,36 +2348,44 @@ static void parse_mcu_query(const char *qs) {
         size_t klen = (size_t)(eq - p);
         url_decode_clean(eq + 1, val, sizeof(val));
         if (klen == 3 && strncmp(p, "spd", 3) == 0) {
-            double v = strtod(val, NULL);
-            if (isfinite(v) && v >= 0.0 && v <= 400.0) { g_tel.mcu_speed_kmh = (int)v; g_tel.mcu_valid = 1; }
+            char *end;
+            double v = strtod(val, &end);
+            if (end != val && !*end && isfinite(v) && v >= 0.0 && v <= 400.0) { g_tel.mcu_speed_kmh = (int)v; g_tel.acquired_ms[AGE_SPEED] = now_mono_ms(); g_tel.mcu_valid = 1; }
         } else if (klen == 4 && strncmp(p, "tach", 4) == 0) {
             char *end;
             double v = strtod(val, &end);
-            g_tel.cluster_rpm_ms = 0;
+            g_tel.acquired_ms[AGE_CLUSTER_RPM] = 0;
             if (end != val && !*end && isfinite(v) && v >= 0 && v <= 10000) {
                 g_tel.cluster_rpm = (int)v;
-                g_tel.cluster_rpm_ms = now_mono_ms();
+                g_tel.acquired_ms[AGE_CLUSTER_RPM] = now_mono_ms();
             }
         } else if (klen == 4 && strncmp(p, "gear", 4) == 0) {
             snprintf(g_tel.mcu_gear, sizeof(g_tel.mcu_gear), "%.7s", val);
+            g_tel.acquired_ms[AGE_GEAR] = *val ? now_mono_ms() : 0;
             g_tel.mcu_valid = 1;
         } else if (klen == 4 && strncmp(p, "mode", 4) == 0) {
             snprintf(g_tel.mcu_mode, sizeof(g_tel.mcu_mode), "%.15s", val);
+            g_tel.acquired_ms[AGE_DRIVE_MODE] = *val ? now_mono_ms() : 0;
         } else if (klen == 4 && strncmp(p, "fuel", 4) == 0) {
-            double v = strtod(val, NULL);
-            if (isfinite(v) && v >= 0.0 && v <= 100.0) g_tel.mcu_fuel_pct = (int)v;
+            char *end;
+            double v = strtod(val, &end);
+            if (end != val && !*end && isfinite(v) && v >= 0.0 && v <= 100.0) { g_tel.mcu_fuel_pct = (int)v; g_tel.acquired_ms[AGE_FUEL] = now_mono_ms(); }
         } else if (klen == 3 && strncmp(p, "odo", 3) == 0) {
-            double v = strtod(val, NULL);
-            if (isfinite(v) && v >= 0.0 && v < 9999999.0) g_tel.mcu_odo_km = (int)v;
+            char *end;
+            double v = strtod(val, &end);
+            if (end != val && !*end && isfinite(v) && v >= 0.0 && v < 9999999.0) { g_tel.mcu_odo_km = (int)v; g_tel.acquired_ms[AGE_ODO] = now_mono_ms(); }
         } else if (klen == 3 && strncmp(p, "out", 3) == 0) {
-            double v = strtod(val, NULL);
-            if (isfinite(v) && v > -60.0 && v < 90.0) g_tel.mcu_out_temp_c = v;
+            char *end;
+            double v = strtod(val, &end);
+            if (end != val && !*end && isfinite(v) && v > -60.0 && v < 90.0) { g_tel.mcu_out_temp_c = v; g_tel.acquired_ms[AGE_OUT_TEMP] = now_mono_ms(); }
         } else if (klen == 5 && strncmp(p, "oil_p", 5) == 0) {
-            double v = strtod(val, NULL);
-            if (isfinite(v) && v >= 0.0 && v <= 100.0) g_tel.mcu_oil_press_pct = (int)v;
+            char *end;
+            double v = strtod(val, &end);
+            if (end != val && !*end && isfinite(v) && v >= 0.0 && v <= 100.0) { g_tel.mcu_oil_press_pct = (int)v; g_tel.acquired_ms[AGE_MCU_OIL_PRESS] = now_mono_ms(); }
         } else if (klen == 3 && strncmp(p, "rtc", 3) == 0) {
             if (val[0] != '\0') {
                 snprintf(g_tel.mcu_rtc, sizeof(g_tel.mcu_rtc), "%.23s", val);
+                g_tel.acquired_ms[AGE_RTC] = *val ? now_mono_ms() : 0;
             }
         }
         if (!amp) break;
@@ -2405,6 +2625,7 @@ int main(int argc, char **argv) {
             g_thor_host, g_thor_port, g_http_port);
 
     memset(&g_tel, 0, sizeof(g_tel));
+    g_tel.egs_gear = -1;
     g_tel.oil_press_min_bar = 99.0;
     g_tel.atf_max_c = -999.0;
     snprintf(g_tel.status_msg, sizeof(g_tel.status_msg), "STARTING");

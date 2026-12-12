@@ -11,9 +11,13 @@ Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DM
 
 ---
 
-## v5.1.0 · [Style previews and controls](docs/styles/README.md)
+## v5.2.0 · [Style previews and controls](docs/styles/README.md)
 
-Daily, Sport, MHD+ and Logging are separate menu entries. All use the same acquisition process and show the native cruise setpoint when available. The MHD+ page is a parked reference, with no DME map command or verified live slot reading. See the [offline trip register](docs/trips.md) for private historical comparisons.
+Daily, Sport and Logging are separate menu entries. All use the same acquisition process and show the native cruise setpoint when available. All three show MHD MAP — pending a verified live slot source. The cluster sends no map commands. See the [offline trip register](docs/trips.md) for private historical comparisons.
+
+The scheduler targets MAF and EGS gear every 20 ticks, each cylinder’s rough running every 60 ticks and each remaining slow DME signal every 320 ticks. A failed priority read backs off for 10 seconds. These are polling intervals, not guaranteed rates. Check actual periods on the vehicle. EGS gear uses 0 for neutral, 1–8 for forward gears, 10 for reverse and -1 for unavailable. Earlier logs may contain placeholder zeros.
+
+CSV files append *_age_ms fields for each input source, measured from the last successful decode to sampling with the monotonic clock. -1 indicates unavailable. Values may remain cached across disconnections. Check validity flags and age together. Shaft speeds, clutch pressure arrays and clutch time arrays each share a timestamp per payload. Derived quantities inherit the ages of their inputs. MCU ages measure receipt from the display, not the underlying sensor update.
 
 The recorder buffers up to 90 seconds or 2,048 samples, whichever comes first. Unsynced rows can be replayed twice after an ambiguous USB failure. Power loss discards pending RAM data. These changes have host tests and still require in-car validation. The videos below show earlier builds.
 
@@ -44,7 +48,7 @@ This repo provides:
 - **Version-gated volatile SRAM init script** ([`dme-fix/S20dme_fix`](dme-fix/S20dme_fix)) that pre-saturates the MCU loop counter in RAM (`0x200016D2 = 0x17`) with **zero flash writes**.
 
 ### 2. Native 15.3 Hz THOR Wi-Fi OBD Daemon (`obd-daemon/`)
-- Static ARM64 musl C daemon ([`obd-daemon/bmw_obd_daemon.c`](obd-daemon/bmw_obd_daemon.c)) connecting to `THOR_WiFi` (`192.168.4.1:23`) **only while the `LOGGING` theme is active**, releasing TCP 23 cleanly on exit so MHD/xHP/BimmerLink/ISTA remain 100% unobstructed.
+- Static ARM64 musl C daemon ([`obd-daemon/bmw_obd_daemon.c`](obd-daemon/bmw_obd_daemon.c)) connecting to `THOR_WiFi` (`192.168.4.1:23`) **while a custom style is active**, releasing TCP 23 on return to a stock style.
 - **Strictly read-only UDS:** uses `0x22` + RAM-only `0x2C 0xF300` (38 DME DIDs + 6 ZF 8HP45 EGS DIDs + IBS battery `SoH`/`SoC`), plus low-load fault reading (`0x19 0x02 0x0C`). Zero `0x14` Clear-DTC, zero EEPROM writes.
 - Writes a **periodically synced CSV** + dedicated `dme_dtc.log` to USB with dashcam-style auto-rotation (`>=95% -> <85%`).
 - Includes [`obd-daemon/shift_play.c`](obd-daemon/shift_play.c), a ~12 KB native ARM64 ALSA player targeting `plug:softvol-music` (`dmix`) so `SHIFT!` and `4x DSC` chimes play cleanly through the factory speakers without `aplay`/`tinyplay`.

@@ -5,7 +5,6 @@ Item {
     id: view
     property var dash
     property string title: sport ? "SPORT" : "DAILY"
-    property bool guide: false
     property bool sport: false
     property color accent: sport ? "#FFAD42" : "#51DCFF"
     width: 1920; height: 500
@@ -14,7 +13,6 @@ Item {
     Repeater {
         model: 6
         DriveMetric {
-            visible: !view.guide || index < 3
             property int line: index % 3
             width: 434; x: index < 3 ? 153 - line * 26 : 1333 + line * 26
             y: 19 + line * 158
