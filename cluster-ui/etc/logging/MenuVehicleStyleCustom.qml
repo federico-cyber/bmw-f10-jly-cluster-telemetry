@@ -22,17 +22,17 @@ Item {
     readonly property string fTitle: euroLoader.status === FontLoader.Ready ? euroLoader.name : "Eurostile"
     readonly property var g: (typeof mGlobalId !== "undefined" && mGlobalId && mGlobalId.item) ? mGlobalId.item : null
 
-    // Stock BMW style IDs + 99 = LOGGING + 100 = BACK
+    // Stock BMW style IDs + 97 = DAILY + 98 = SPORT + 99 = LOGGING + 100 = BACK
     readonly property var mEntries: {
         if (styleMode === "id7") {
-            return [0, 1, 2, 99, 100];
+            return [0, 1, 2, 99, 97, 98, 96, 100];
         }
         if (styleMode === "id8") {
             if (g && Number(g.mPowerDashboardEn) === 0)
-                return [0, 1, 2, 3, 4, 5, 6, 7, 99, 100];
-            return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99, 100];
+                return [0, 1, 2, 3, 4, 5, 6, 7, 99, 97, 98, 96, 100];
+            return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99, 97, 98, 96, 100];
         }
-        return [0, 1, 2, 4, 7, 8, 9, 99, 100];
+        return [0, 1, 2, 4, 7, 8, 9, 99, 97, 98, 96, 100];
     }
 
     function previewPath(styleId) {
@@ -52,6 +52,9 @@ Item {
             return prefix + "6wb/comfort.jpeg";
         case 8:  return prefix + "ui8.png";
         case 9:  return prefix + "ui8_sport.png";
+        case 96: return Qt.resolvedUrl("mhd.png");
+        case 97: return Qt.resolvedUrl("daily.png");
+        case 98: return Qt.resolvedUrl("sport.png");
         case 99: return prefix + "logging.png";
         default: return "";
         }
@@ -60,7 +63,7 @@ Item {
     function isStyleActive(styleId) {
         var _rev = activeRev; // reactive dependency for checkmark updates
         if (!g) return false;
-        if (styleId === 99) return LoggingState.isEnabled();
+        if (styleId >= 96 && styleId <= 99) return LoggingState.isEnabled() && styleId === LoggingState.selectedStyle();
         if (LoggingState.isEnabled()) return false;
         var d = Number(g.dashboard);
         var sp = Number(g.sportMode);
@@ -84,9 +87,9 @@ Item {
             g.menuPageIndex = 0;
             return;
         }
-        if (styleId === 99) {
+        if (styleId >= 96 && styleId <= 99) {
             // Keep g.dashboard on its valid stock value (0..8) and enable LOGGING overlay!
-            LoggingState.setEnabled(true);
+            LoggingState.selectStyle(styleId);
             activeRev++;
             g.map = 0;
             // Close menu so the driver immediately sees the LOGGING dash
@@ -253,9 +256,20 @@ Item {
                 Image {
                     anchors.centerIn: parent
                     width: 300
-                    height: 112
+                    height: modelData >= 96 ? 88 : 112
+                    anchors.verticalCenterOffset: modelData >= 96 ? -9 : 0
                     fillMode: Image.PreserveAspectFit
                     source: previewPath(modelData)
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 3
+                    visible: modelData >= 96 && modelData <= 99
+                    text: modelData === 96 ? "MHD+" : modelData === 97 ? "DAILY" : modelData === 98 ? "SPORT" : "LOGGING"
+                    color: modelData === 98 ? "#FFAD42" : "#51DCFF"
+                    font.family: fTitle; font.pixelSize: 14
                 }
 
                 // Active checkmark badge

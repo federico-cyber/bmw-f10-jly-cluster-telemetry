@@ -18,3 +18,13 @@ function setEnabled(val) {
         controller.applyLoggingEnabled(b ? 1 : 0);
     }
 }
+
+function selectedStyle() {
+    return controller ? controller.selectedStyle : 99;
+}
+
+function selectStyle(id) {
+    if (id !== 96 && id !== 97 && id !== 98 && id !== 99) return;
+    if (controller) controller.selectStyle(id);
+    if (!enabled) setEnabled(true);
+}

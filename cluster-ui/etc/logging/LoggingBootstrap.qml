@@ -16,6 +16,16 @@ Item {
     width: 0
     height: 0
 
+    property int selectedStyle: 99
+    function selectStyle(id) {
+        selectedStyle = id;
+        try {
+            Funcs.setProperty("clusterStyleId", id);
+        } catch (e) {
+            console.log("[LoggingBootstrap] style save error:", e);
+        }
+    }
+
     property int loggingEnabled: 0
     property var dashboardRoot: null
     property var stockDashLoader: null
@@ -75,7 +85,8 @@ Item {
     function toggleLoggingFromDsc() {
         var nextOn = (loggingEnabled !== 1);
         console.log("[LoggingBootstrap] 4x DSC toggle -> LOGGING " + (nextOn ? "ON" : "OFF"));
-        LoggingState.setEnabled(nextOn);
+        if (nextOn) LoggingState.selectStyle(99);
+        else LoggingState.setEnabled(false);
         if (nextOn) runBeepScript("play", "4x DSC confirm");
         if (g) {
             if (nextOn) {
@@ -727,7 +738,7 @@ Item {
     function attachLoggingOverlay() {
         if (!dashboardRoot || loggingOverlay) return;
         try {
-            var comp = Qt.createComponent("file:///etc/logging/LoggingTheme.qml");
+            var comp = Qt.createComponent("file:///etc/logging/TelemetryDashboard.qml");
             if (comp.status === Component.Ready) {
                 var obj = comp.createObject(dashboardRoot, {
                     "x": 0,
@@ -737,6 +748,7 @@ Item {
                     "z": 100
                 });
                 if (obj) {
+                    obj.styleId = Qt.binding(function() { return bootstrap.selectedStyle; });
                     obj.loggingActive = Qt.binding(function() {
                         return bootstrap.loggingEnabled === 1;
                     });
@@ -1115,6 +1127,12 @@ Item {
             loggingEnabled = (saved === 1) ? 1 : 0;
         } catch (e) {
             loggingEnabled = 0;
+        }
+        try {
+            var id = Number(Funcs.restore_properity("clusterStyleId", 99));
+            selectedStyle = (id === 96 || id === 97 || id === 98) ? id : 99;
+        } catch (e) {
+            selectedStyle = 99;
         }
         LoggingState.enabled = (loggingEnabled === 1);
         sendDmeFix("init");

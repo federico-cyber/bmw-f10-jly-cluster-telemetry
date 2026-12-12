@@ -11,6 +11,12 @@ Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DM
 
 ---
 
+## v5.1.0 · [Style previews and controls](docs/styles/README.md)
+
+Daily, Sport, MHD+ and Logging are separate menu entries. All use the same acquisition process and show the native cruise setpoint when available. The MHD+ page is a parked reference, with no DME map command or verified live slot reading. See the [offline trip register](docs/trips.md) for private historical comparisons.
+
+The recorder buffers up to 90 seconds or 2,048 samples, whichever comes first. Unsynced rows can be replayed twice after an ambiguous USB failure. Power loss discards pending RAM data. These changes have host tests and still require in-car validation. The videos below show earlier builds.
+
 ## Real In-Car Demo Videos (Muted)
 
 Unedited footage filmed directly on the JLY Allwinner T507 cluster installed in a BMW F10 535i (audio & camera metadata stripped):
@@ -40,7 +46,7 @@ This repo provides:
 ### 2. Native 15.3 Hz THOR Wi-Fi OBD Daemon (`obd-daemon/`)
 - Static ARM64 musl C daemon ([`obd-daemon/bmw_obd_daemon.c`](obd-daemon/bmw_obd_daemon.c)) connecting to `THOR_WiFi` (`192.168.4.1:23`) **only while the `LOGGING` theme is active**, releasing TCP 23 cleanly on exit so MHD/xHP/BimmerLink/ISTA remain 100% unobstructed.
 - **Strictly read-only UDS:** uses `0x22` + RAM-only `0x2C 0xF300` (38 DME DIDs + 6 ZF 8HP45 EGS DIDs + IBS battery `SoH`/`SoC`), plus low-load fault reading (`0x19 0x02 0x0C`). Zero `0x14` Clear-DTC, zero EEPROM writes.
-- Writes a **95-column crash-safe (`fsync`) CSV** + dedicated `dme_dtc.log` to USB with dashcam-style auto-rotation (`>=95% -> <85%`).
+- Writes a **periodically synced CSV** + dedicated `dme_dtc.log` to USB with dashcam-style auto-rotation (`>=95% -> <85%`).
 - Includes [`obd-daemon/shift_play.c`](obd-daemon/shift_play.c), a ~12 KB native ARM64 ALSA player targeting `plug:softvol-music` (`dmix`) so `SHIFT!` and `4x DSC` chimes play cleanly through the factory speakers without `aplay`/`tinyplay`.
 
 ### 3. 1920x720 QML PRO Telemetry & 14-Item Maintenance Tracker (`cluster-ui/`)
