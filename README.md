@@ -11,9 +11,11 @@ Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DM
 
 ---
 
-## v5.2.0 · [Style previews and controls](docs/styles/README.md)
+## v5.3.0 · [Style previews and controls](docs/styles/README.md)
 
 Daily, Sport and Logging are separate menu entries. All use the same acquisition process and show the native cruise setpoint when available. All three show MHD MAP — pending a verified live slot source. The cluster sends no map commands. See the [offline trip register](docs/trips.md) for private historical comparisons.
+
+Version 5.3 keeps the first 176 CSV columns and appends four ages, IBS current and temperature, water pump speed request and current, and signed boost deviation (actual minus target). A single additional DME read is scheduled every 20 ticks when the primary read succeeds, rotating through four inputs. Unavailable readings are empty. The deviation requires a common block no older than 250 ms. Validate rates and signal scales on the vehicle. See [event review and historical trends](docs/trips.md).
 
 The scheduler targets MAF and EGS gear every 20 ticks, each cylinder’s rough running every 60 ticks and each remaining slow DME signal every 320 ticks. A failed priority read backs off for 10 seconds. These are polling intervals, not guaranteed rates. Check actual periods on the vehicle. EGS gear uses 0 for neutral, 1–8 for forward gears, 10 for reverse and -1 for unavailable. Earlier logs may contain placeholder zeros.
 

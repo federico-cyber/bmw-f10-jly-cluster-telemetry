@@ -61,7 +61,9 @@ static void test_age(void) {
         if (i == AGE_MAF || i == AGE_BATT_SOC || i == AGE_BATT_SOH || i == AGE_DME_DTC) assert(atoi(field) == -1);
         if (i == AGE_CLUSTER_RPM) assert(atoi(field) == 900);
     }
-    assert(!strtok(NULL, ","));
+    /* All five v5.3 fields are empty while disconnected. */
+    assert(!strcmp(field + strlen(field) + 1, ",,,,\n"));
+    assert(!strtok(NULL, ",\n"));
     csv_count = 0;
 }
 

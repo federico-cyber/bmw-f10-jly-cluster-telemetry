@@ -867,7 +867,7 @@ Item {
     }
 
     // =========================================================================
-    // VISUAL LAYER — LOGGING v5.2.0 (1920 x 720, Pure Black High Contrast)
+    // VISUAL LAYER — LOGGING v5.3.0 (1920 x 720, Pure Black High Contrast)
     // =========================================================================
     Rectangle {
         anchors.fill: parent
@@ -1275,7 +1275,7 @@ Item {
                 Text {
                     visible: !(dtcHasErrors && maintHasAlert)
                     anchors.centerIn: parent
-                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.2.0   /   " + (!compact ? "LOGGING" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
+                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.3.0   /   " + (!compact ? "LOGGING" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
                     color: "#B8B8B8"; font.family: fLabel; font.pixelSize: 14; font.letterSpacing: 0.8
                 }
                 Rectangle {

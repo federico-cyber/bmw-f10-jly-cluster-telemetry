@@ -63,6 +63,10 @@ LIVE_DIDS = {
     0x4B31: struct.pack(">H", 4),    # Misf C5
     0x4B32: struct.pack(">H", 0),    # Misf C6
     0x58DB: struct.pack(">H", 5),    # Misf Total
+    0x5852: struct.pack(">H", 9500),
+    0x5854: struct.pack(">B", 96),
+    0x4306: struct.pack(">B", 72),
+    0x58ED: struct.pack(">B", 23),
     # Slow DIDs
     0x4A30: struct.pack(">h", 10),
     0x4A31: struct.pack(">h", -20),
@@ -387,6 +391,14 @@ def main():
                         break
             else:
                 raise AssertionError("Rejected gear was still reported")
+            # The first current read (tick 9) preceded gear (tick 11).
+            # Reject the next one and wait for one complete 80-tick rotation.
+            mock.set_did(0x5852, None)
+            start = mock.block_reads
+            deadline = time.monotonic() + 15
+            while mock.block_reads < start + 83 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert mock.block_reads >= start + 83, (start, mock.block_reads)
             # Test /reset endpoint
             with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/reset", timeout=1.0) as r:
                 rj = json.loads(r.read().decode())
@@ -409,6 +421,14 @@ def main():
                 assert name + "_age_ms" in hdr
             assert any(int(row.split(",")[hdr.index("rpm_age_ms")]) >= 0 for row in lines[1:])
             rows = [dict(zip(hdr, line.split(","))) for line in lines[1:]]
+            assert len(hdr) == 185 and hdr[175] == "cluster_rpm_age_ms"
+            assert rows[0]["ibs_current_a"] == "" and rows[0]["ibs_current_age_ms"] == "-1"
+            assert any(row["ibs_current_a"] == "-10.000" and int(row["ibs_current_age_ms"]) >= 0 for row in rows)
+            assert rows[-1]["ibs_current_a"] == "" and rows[-1]["ibs_current_age_ms"] == "-1"
+            assert rows[-1]["wpump_target_raw"] == "72.000"
+            assert rows[-1]["wpump_current_a"] == "11.500"
+            assert rows[-1]["ibs_temp_c"] == "24.000"
+            assert rows[-1]["boost_delta_bar"] == "0.400"
             assert rows[0]["egs_gear"] == rows[0]["egs_gear_age_ms"] == "-1"
             assert any(row["egs_gear"] == "5" and int(row["egs_gear_age_ms"]) >= 0 for row in rows)
             assert rows[-1]["egs_gear"] == rows[-1]["egs_gear_age_ms"] == "-1"
