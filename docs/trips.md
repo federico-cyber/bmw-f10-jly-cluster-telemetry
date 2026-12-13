@@ -57,3 +57,39 @@ A dash indicates missing data, not a measured zero.
   medians of the actual and requested readings from paired samples, then
   repeat in exactly the same band for the history. Sample counts accompany
   the readings. Neither load nor transient conditions are held constant.
+
+## 5.3 · Event review and personal reference
+
+The offline report is rebuilt on every import. To run both Python suites directly
+use `python3 tools/trips_test.py` and `python3 tools/events_test.py`.
+The HTML stays self-contained. Links in the event index open the relevant session.
+
+- If timestamps are supplied, fast readings expire after 200 ms. Each of the
+  six timing readings must qualify. When the logger falls back to reading
+  values one at a time they cannot qualify together, so timing and fuel
+  trims show a dash instead of stale values. Where available, reconstruct relative
+  timing from individual angles against the maximum in that row. Correction
+  columns can retain peaks, so a file without all six angles has no timing
+  review. Timing differences do not identify knock.
+  Legacy captures have no verified freshness. In 5.3 a missing synchronized
+  boost delta excludes the pressure pair.
+- The report screens for sustained deviations under load and displays up to
+  eight per session, including context up to three seconds on each side.
+  It reports eligible observation time separately for each channel. Coincident
+  cylinders count separately. The report states the exact heuristic thresholds.
+- For each signal, use the most widely represented band of RPM (500), oil
+  temperature (10 °C) and pedal position (10 points) at oil temperatures
+  of 60–140 °C. Keep one observation per second per session and band.
+  A date requires at least 30 such observations. Compare both most recent
+  import dates with at least three earlier dates in a 30-day lookback.
+  The reference is the median of daily medians. A flag requires both dates
+  to move in the same direction beyond three median absolute deviations
+  and a floor (3 percentage points for trims, 0.15 bar for oil pressure
+  error or 0.10 bar for boost error). Oil and boost errors are flagged only
+  when they grow. These are review criteria, not BMW
+  limits, a fault diagnosis or a remaining-life prediction.
+- IBS current and temperature and water pump current and speed request
+  are provisional vehicle-specific signals. Do not compare asynchronous
+  pump readings as if they were simultaneous. The report shows only ranges
+  and retains the native pump scale until physical verification. A channel
+  expected by the file header without valid readings is shown with a dash.

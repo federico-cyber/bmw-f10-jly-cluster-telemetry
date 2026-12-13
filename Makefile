@@ -74,6 +74,8 @@ audit:
 	python3 tools/audit_public_release.py
 
 test: test-daemon test-shift-play test-maintenance test-obd-ctl test-tools audit
+	python3 tools/trips_test.py
+	python3 tools/events_test.py
 
 clean:
 	rm -f obd-daemon/bmw_obd_daemon_x86 obd-daemon/bmw_obd_daemon_aarch64 obd-daemon/shift_play_aarch64 obd-daemon/shift_play_x86
