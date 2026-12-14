@@ -415,8 +415,10 @@ Item {
             (Number(g.cruiseSetSpeedState) > 0 ? Number(g.cruiseSpeed) : 0);
         return tag + (isFinite(target) && target > 0 && target < 255 ? Math.round(target) + " km/h" : "--");
     }
-    // Set only by a validated source. Ordinary RPM is never a map identifier.
+    // Slot read by the logger from the tach needle in the MHD+ menu (0 = unknown).
+    // mapSeen is false while the slot is only the one remembered from an earlier drive.
     property int verifiedMap: 0
+    property bool mapSeen: false
     readonly property string mapText: dmeLive && verifiedMap >= 1 && verifiedMap <= 4 ? "MAP " + verifiedMap : "MAP —"
     property int styleId: 99
     readonly property bool highIat: dmeLive && obdIatC >= 60
@@ -557,6 +559,7 @@ Item {
 
     function invalidateLogger() {
         verifiedMap = 0;
+        mapSeen = false;
         requestGeneration++;
         obdReqInFlight = obdDaemonReachable = obdThorOk = false;
         obdDmeOk = obdEgsOk = obdAtfOk = obdDtcOk = false;
@@ -629,6 +632,8 @@ Item {
                         obdHz = Number(j.hz) || 0;
                         obdStatus = String(j.status || "");
                         obdWifiState = String(j.wifi || "");
+                        verifiedMap = Number(j.mhd_map) || 0;
+                        mapSeen = Number(j.mhd_map_seen) === 1;
 
                         if (obdDmeOk) {
                             obdRpm = Number(j.rpm) || 0;
@@ -867,7 +872,7 @@ Item {
     }
 
     // =========================================================================
-    // VISUAL LAYER — LOGGING v5.3.0 (1920 x 720, Pure Black High Contrast)
+    // VISUAL LAYER — LOGGING v5.4.0 (1920 x 720, Pure Black High Contrast)
     // =========================================================================
     Rectangle {
         anchors.fill: parent
@@ -1255,7 +1260,7 @@ Item {
             text: "MHD  " + root.mapText
             font.family: fLabel; font.pixelSize: 20
             fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
-            color: root.mapText === "MAP —" ? "#AEBBC7" : "#51DCFF"
+            color: root.mapText === "MAP —" || !root.mapSeen ? "#AEBBC7" : "#51DCFF"
         }
 
         Row {
@@ -1275,7 +1280,7 @@ Item {
                 Text {
                     visible: !(dtcHasErrors && maintHasAlert)
                     anchors.centerIn: parent
-                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.3.0   /   " + (!compact ? "LOGGING" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
+                    text: (openDoorsText || heroAlertActive || shiftFlashActive ? cruiseText : "") || ("v5.4.0   /   " + (!compact ? "LOGGING" : styleId === 97 ? "DAILY" : styleId === 98 ? "SPORT" : "LOGGING"))
                     color: "#B8B8B8"; font.family: fLabel; font.pixelSize: 14; font.letterSpacing: 0.8
                 }
                 Rectangle {

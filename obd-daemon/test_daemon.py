@@ -324,7 +324,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="bmw_obd_test_") as td:
         proc = subprocess.Popen(
             [str(bin_path), "--host", "127.0.0.1", "--port", str(mock.port),
-             "--http-port", str(http_port), "--usb-dir", td, "-v"],
+             "--http-port", str(http_port), "--usb-dir", td, "-v",
+             "--map-state", str(Path(td) / "mhd_map.state")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
         try:
@@ -399,6 +400,50 @@ def main():
             while mock.block_reads < start + 83 and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert mock.block_reads >= start + 83, (start, mock.block_reads)
+            # MHD map slot: the needle is held on slot x 1000 rpm while the DME reports 3750 rpm.
+            map_state = Path(td) / "mhd_map.state"
+
+            def hold_tach(tach, seconds):
+                last = None
+                end = time.time() + seconds
+                while time.time() < end:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/live.json?tach={tach}", timeout=1.0) as r:
+                        last = json.loads(r.read().decode())
+                    time.sleep(0.07)
+                assert last["dme_ok"] == 1
+                return last["mhd_map"]
+
+            assert hold_tach(2000, 1.2) == 2
+            assert map_state.read_text().strip() == "2"
+            assert hold_tach(3020, 1.2) == 3, "needle within tolerance of 3000 must read slot 3"
+            assert hold_tach(1000, 0.3) == 3, "a value held too briefly must not change the slot"
+            assert hold_tach(3750, 0.4) == 3, "tach equal to the real engine speed is not the menu"
+            assert hold_tach(3700, 2.0) == 3, "a needle off the thousands is not the menu"
+            assert hold_tach(4000, 1.2) == 4
+            assert hold_tach(0, 1.2) == 4, "0 rpm belongs to another menu page"
+            assert hold_tach(1000, 1.2) == 4, "after another page the slot is no longer followed"
+            assert hold_tach(3750, 2.0) == 4
+            assert hold_tach(1000, 1.2) == 1, "a new menu session is followed again"
+            assert map_state.read_text().strip() == "1"
+            assert hold_tach(-1, 1.0) == 1, "a missing tach keeps the remembered slot"
+            # Steady driving on a thousand: needle and engine speed agree, so it is not the menu.
+            mock.set_did(0x4807, struct.pack(">H", int(3000 / 0.25)))
+            assert hold_tach(3750, 1.0) == 1
+            assert hold_tach(3000, 1.5) == 1, "needle equal to the engine speed must not read as slot 3"
+            mock.set_did(0x4807, struct.pack(">H", int(2900 / 0.25)))
+            assert hold_tach(3750, 1.0) == 1
+            assert hold_tach(3000, 1.5) == 1, "a gap under 150 rpm is not the menu"
+            # Two isolated samples on a thousand, far apart in time, are not a hold.
+            mock.set_did(0x4807, struct.pack(">H", int(3750 / 0.25)))
+            hold_tach(3750, 1.0)
+            assert hold_tach(2000, 0.15) == 1
+            time.sleep(1.0)
+            assert hold_tach(2000, 0.15) == 1, "isolated samples must not add up to a hold"
+            mock.set_did(0x4807, struct.pack(">H", int(3750 / 0.25)))
+            hold_tach(3750, 1.0)
+            with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/live.json?tach=3750", timeout=1.0) as r:
+                assert json.loads(r.read().decode())["mhd_map_seen"] == 1
+
             # Test /reset endpoint
             with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/reset", timeout=1.0) as r:
                 rj = json.loads(r.read().decode())
@@ -455,11 +500,74 @@ def main():
             dtc_txt = dtc_log.read_text()
             print("DTC LOG:", dtc_txt.strip())
             assert "cnt=2 | active=1 | 118402(st=0x2F,ACT,CONF,PEND) 135704(st=0x28,CONF)" in dtc_txt
-            print("ALL INTEGRATION + CORR_INST CSV + DME DTC ASSERTIONS PASSED!")
+
+            print("ALL INTEGRATION + CORR_INST CSV + DME DTC + MHD MAP ASSERTIONS PASSED!")
         finally:
             if proc.poll() is None:
                 proc.kill()
             mock.close()
+
+        # The remembered slot survives a daemon restart; a damaged state file reads as unknown.
+        # A slot restored from the file becomes "seen" when the needle confirms the same slot.
+        map_state.write_text("2\n")
+        mock2 = MockThorServer()
+        sm = socket.socket()
+        sm.bind(("127.0.0.1", 0))
+        hpm = sm.getsockname()[1]
+        sm.close()
+        procm = subprocess.Popen(
+            [str(bin_path), "--host", "127.0.0.1", "--port", str(mock2.port), "--http-port", str(hpm),
+             "--usb-dir", td, "--map-state", str(map_state)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        try:
+            seen = []
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                time.sleep(0.07)
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{hpm}/live.json?tach=2000", timeout=1.0) as r:
+                        j = json.loads(r.read().decode())
+                except Exception:
+                    continue
+                assert j["mhd_map"] == 2
+                seen.append(j["mhd_map_seen"])
+                if j["mhd_map_seen"] == 1:
+                    break
+            assert seen and seen[0] == 0 and seen[-1] == 1, seen
+        finally:
+            procm.kill()
+            procm.wait()
+            mock2.close()
+
+        for content, expected in (("1\n", 1), ("9\n", 0), ("x", 0)):
+            map_state.write_text(content)
+            sm = socket.socket()
+            sm.bind(("127.0.0.1", 0))
+            hpm = sm.getsockname()[1]
+            sm.close()
+            procm = subprocess.Popen(
+                [str(bin_path), "--host", "127.0.0.1", "--port", "1", "--http-port", str(hpm),
+                 "--usb-dir", td, "--map-state", str(map_state)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            try:
+                got = None
+                for _ in range(40):
+                    time.sleep(0.1)
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{hpm}/live.json", timeout=1.0) as r:
+                            got = json.loads(r.read().decode())
+                            assert got["mhd_map_seen"] == 0, "a restored slot is not a slot seen in this run"
+                            got = got["mhd_map"]
+                            break
+                    except Exception:
+                        pass
+                assert got == expected, f"state {content!r}: mhd_map {got}, expected {expected}"
+            finally:
+                procm.kill()
+                procm.wait()
+        print("MHD MAP PERSISTENCE ASSERTIONS PASSED!")
 
     # Test 2: Dashcam auto-rotation deletes oldest f10_*.csv (both YYYYMMDD and HHMMSS_sNN formats), preserves non-log files
     with tempfile.TemporaryDirectory(prefix="bmw_obd_rot_") as td:

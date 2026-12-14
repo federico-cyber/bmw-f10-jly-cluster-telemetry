@@ -410,6 +410,91 @@ static char g_usb_override[128] = "";
 static double g_rot_high_pct = USB_ROTATE_HIGH_PCT;
 static double g_rot_low_pct  = USB_ROTATE_LOW_PCT;
 static int g_verbose = 0;
+
+/* MHD map slot, read from the tach needle while the MHD+ menu is open.
+ * In that menu the DME drives the cluster tach to slot x 1000 rpm while the
+ * real engine speed (UDS) differs. 0 = unknown. Protected by g_lock. */
+#define MHD_HOLD_MS 700
+#define MHD_EXIT_MS 1500
+typedef struct {
+    int map;            /* 1..4, 0 unknown */
+    int cand;           /* thousand currently held by the needle, -1 none */
+    int64_t cand_since;
+    int64_t cand_last_ms; /* last sample that confirmed the candidate */
+    int in_menu;
+    int frozen;         /* another menu page was seen: stop following */
+    int64_t last_menu_ms;
+} mhd_map_t;
+static mhd_map_t g_mhd = { 0, -1, 0, 0, 0, 0, 0 };
+static char g_mhd_state_path[256] = "/etc/logging/mhd_map.state";
+static int g_mhd_seen = 0;          /* slot read from the needle since this start */
+static int g_mhd_saved = 0;         /* slot currently in the state file */
+static int64_t g_mhd_save_try_ms = 0;
+
+#define MHD_GAP_MS 400
+/* Returns 1 when a slot 1..4 was read from the needle (also when it confirms the remembered one). */
+static int mhd_map_update(mhd_map_t *m, int cluster_rpm, double dme_rpm, int fresh, int64_t now_ms) {
+    int slot = -1;
+    if (fresh && cluster_rpm >= 0 && isfinite(dme_rpm)) {
+        int k = (cluster_rpm + 500) / 1000;
+        if (abs(cluster_rpm - k * 1000) <= 30 && fabs((double)cluster_rpm - dme_rpm) >= 150.0) slot = k;
+    }
+    if (slot < 0) {
+        m->cand = -1;
+        if (m->in_menu && now_ms - m->last_menu_ms > MHD_EXIT_MS) m->in_menu = m->frozen = 0;
+        return 0;
+    }
+    /* The hold must be made of consecutive samples, not two isolated ones. */
+    if (slot != m->cand || now_ms - m->cand_last_ms > MHD_GAP_MS) { m->cand = slot; m->cand_since = now_ms; }
+    m->cand_last_ms = now_ms;
+    if (m->in_menu) m->last_menu_ms = now_ms; /* still browsing: do not let the session expire */
+    if (now_ms - m->cand_since < MHD_HOLD_MS) return 0;
+    m->in_menu = 1;
+    m->last_menu_ms = now_ms;
+    if (m->frozen) return 0;
+    if (slot < 1 || slot > 4) { m->frozen = 1; return 0; }
+    m->map = slot;
+    return 1;
+}
+
+static void mhd_map_load(void) {
+    FILE *fp = fopen(g_mhd_state_path, "r");
+    int v = 0;
+    if (!fp) return;
+    if (fscanf(fp, "%d", &v) == 1 && v >= 1 && v <= 4) g_mhd.map = g_mhd_saved = v;
+    fclose(fp);
+}
+
+static int mhd_map_save(int map) {
+    char tmp[sizeof(g_mhd_state_path) + 8];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", g_mhd_state_path);
+    FILE *fp = fopen(tmp, "w");
+    int ok = fp != NULL;
+    if (fp) {
+        ok = fprintf(fp, "%d\n", map) > 0;
+        ok = fflush(fp) == 0 && ok;
+        ok = fsync(fileno(fp)) == 0 && ok;
+        ok = fclose(fp) == 0 && ok;
+    }
+    if (ok) ok = rename(tmp, g_mhd_state_path) == 0;
+    int err = errno;
+    if (ok) {
+        /* Make the rename itself durable across a power cut. */
+        char dir[sizeof(g_mhd_state_path)];
+        snprintf(dir, sizeof(dir), "%s", g_mhd_state_path);
+        char *slash = strrchr(dir, '/');
+        if (slash) {
+            *(slash == dir ? slash + 1 : slash) = '\0';
+            int dfd = open(dir, O_RDONLY);
+            if (dfd >= 0) { fsync(dfd); close(dfd); }
+        }
+    } else {
+        unlink(tmp);
+    }
+    fprintf(stderr, "[mhd] map slot %d %s (%s%s%s)\n", map, ok ? "saved" : "NOT saved", g_mhd_state_path,
+            ok ? "" : ": ", ok ? "" : strerror(err));
+    return ok;
+}
 static int g_sim_rtc_1970 = 0;
 
 /* ============================================================================
@@ -2417,6 +2502,7 @@ static void url_decode_clean(const char *src, char *dst, size_t max_len) {
 static void parse_mcu_query(const char *qs) {
     if (!qs || !*qs) return;
     char val[32];
+    int mhd_changed = 0, mhd_map = 0;
     pthread_mutex_lock(&g_lock);
     const char *p = qs;
     while (*p && *p != ' ') {
@@ -2469,7 +2555,26 @@ static void parse_mcu_query(const char *qs) {
         if (!amp) break;
         p = amp + 1;
     }
+    {
+        int64_t now = now_mono_ms();
+        /* The engine speed itself must be recent: in the single-DID fallback it is read rarely. */
+        int fresh = g_tel.dme_ok && g_tel.acquired_ms[DID_RPM] && now - g_tel.acquired_ms[DID_RPM] <= 400 &&
+                    g_tel.acquired_ms[AGE_CLUSTER_RPM] && now - g_tel.acquired_ms[AGE_CLUSTER_RPM] <= 500;
+        if (mhd_map_update(&g_mhd, g_tel.cluster_rpm, g_tel.rpm, fresh, now)) g_mhd_seen = 1;
+        mhd_map = g_mhd.map;
+        /* Save on change; after a failed write try again every 10 s. */
+        if (mhd_map != g_mhd_saved && (!g_mhd_save_try_ms || now - g_mhd_save_try_ms >= 10000)) {
+            g_mhd_save_try_ms = now;
+            mhd_changed = 1;
+        }
+    }
     pthread_mutex_unlock(&g_lock);
+    if (mhd_changed && mhd_map_save(mhd_map)) {
+        pthread_mutex_lock(&g_lock);
+        g_mhd_saved = mhd_map;
+        g_mhd_save_try_ms = 0;
+        pthread_mutex_unlock(&g_lock);
+    }
 }
 
 static void reset_session_peaks(void) {
@@ -2510,6 +2615,7 @@ static int format_live_json(char *buf, size_t sz) {
     read_wifi_state(wifi_s, sizeof(wifi_s));
     pthread_mutex_lock(&g_lock);
     t = g_tel;
+    int mhd_map = g_mhd.map, mhd_seen = g_mhd_seen;
     pthread_mutex_unlock(&g_lock);
 
     int dme_age = t.last_dme_ms > 0 ? (int)(now - t.last_dme_ms) : 999999;
@@ -2540,7 +2646,7 @@ static int format_live_json(char *buf, size_t sz) {
         "\"csv_pending\":%u,\"csv_dropped\":%u,"
         "\"usb_rot\":%d,\"csv_ok\":%d,\"csv_full\":%d,\"csv_rows\":%u,\"csv_sec\":%d,\"csv_name\":\"%s\","
         "\"dtc_ok\":%d,\"dtc_cnt\":%d,\"dtc_act\":%d,\"dtc_codes\":\"%s\","
-        "\"batt_soc_ok\":%d,\"batt_soc\":%d,\"batt_soh_ok\":%d,\"batt_soh\":%d,\"batt_cap_ah\":%d}",
+        "\"batt_soc_ok\":%d,\"batt_soc\":%d,\"batt_soh_ok\":%d,\"batt_soh\":%d,\"batt_cap_ah\":%d,\"mhd_map\":%d,\"mhd_map_seen\":%d}",
         t.thor_ok, t.dme_ok, t.egs_ok, t.block_dids,
         t.status_msg, wifi_s, t.vin, safe_f(t.poll_hz, 0), dme_age, egs_age,
         safe_f(t.adapter_vbat, 0), t.clamp_byte,
@@ -2576,7 +2682,7 @@ static int format_live_json(char *buf, size_t sz) {
         t.usb_mounted, safe_f(t.usb_pct, 0), safe_f(t.usb_free_gb, 0), safe_f(t.usb_total_gb, 0),
         t.csv_pending, t.csv_dropped, t.usb_rotated_cnt, t.csv_active, t.csv_full_stop, t.csv_rows, t.csv_elapsed_sec, t.csv_name,
         t.dtc_ok, t.dtc_cnt, t.dtc_active_cnt, t.dtc_codes,
-        t.batt_soc_ok, t.batt_soc_pct, t.batt_soh_ok, t.batt_soh_pct, t.batt_cap_ah);
+        t.batt_soc_ok, t.batt_soc_pct, t.batt_soh_ok, t.batt_soh_pct, t.batt_cap_ah, mhd_map, mhd_seen);
 }
 
 static void handle_http_client(int cfd) {
@@ -2681,6 +2787,8 @@ int main(int argc, char **argv) {
             g_http_port = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--usb-dir") == 0 && i + 1 < argc) {
             snprintf(g_usb_override, sizeof(g_usb_override), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--map-state") == 0 && i + 1 < argc) {
+            snprintf(g_mhd_state_path, sizeof(g_mhd_state_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--usb-rotate-high") == 0 && i + 1 < argc) {
             double v = strtod(argv[++i], NULL);
             if (isfinite(v) && v >= 0.0 && v <= 100.0) g_rot_high_pct = v;
@@ -2695,6 +2803,7 @@ int main(int argc, char **argv) {
     }
 
     setvbuf(stderr, NULL, _IONBF, 0);
+    mhd_map_load();
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, handle_signal);
     signal(SIGINT, handle_signal);
