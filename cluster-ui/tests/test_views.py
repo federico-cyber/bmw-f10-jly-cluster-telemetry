@@ -118,6 +118,10 @@ for name, style in (("Logging", 99), ("Daily", 97), ("Sport", 98), ("Alert", 98)
         expected = str(slot) if slot in range(1, 5) else "—"
         assert badge.property("visible") and badge.property("text") == "MHD  MAP " + expected
         assert badge.property("paintedWidth") <= badge.property("width")
+        s.setProperty("mapSeen", False)
+        grey = badge.property("color").name()
+        s.setProperty("mapSeen", True)
+        assert (badge.property("color").name() != grey) == (slot in range(1, 5)), "only a slot read in this run is highlighted"
     QTest.qWait(120)
     print(
         name,
