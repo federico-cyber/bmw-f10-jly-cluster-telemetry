@@ -420,17 +420,19 @@ typedef struct {
     int map;            /* 1..4, 0 unknown */
     int cand;           /* thousand currently held by the needle, -1 none */
     int64_t cand_since;
+    int64_t cand_last_ms; /* last sample that confirmed the candidate */
     int in_menu;
     int frozen;         /* another menu page was seen: stop following */
     int64_t last_menu_ms;
 } mhd_map_t;
-static mhd_map_t g_mhd = { 0, -1, 0, 0, 0, 0 };
+static mhd_map_t g_mhd = { 0, -1, 0, 0, 0, 0, 0 };
 static char g_mhd_state_path[256] = "/etc/logging/mhd_map.state";
 static int g_mhd_seen = 0;          /* slot read from the needle since this start */
 static int g_mhd_saved = 0;         /* slot currently in the state file */
 static int64_t g_mhd_save_try_ms = 0;
 
-/* Returns 1 when the remembered slot changed and must be saved. */
+#define MHD_GAP_MS 400
+/* Returns 1 when a slot 1..4 was read from the needle (also when it confirms the remembered one). */
 static int mhd_map_update(mhd_map_t *m, int cluster_rpm, double dme_rpm, int fresh, int64_t now_ms) {
     int slot = -1;
     if (fresh && cluster_rpm >= 0 && isfinite(dme_rpm)) {
@@ -442,13 +444,15 @@ static int mhd_map_update(mhd_map_t *m, int cluster_rpm, double dme_rpm, int fre
         if (m->in_menu && now_ms - m->last_menu_ms > MHD_EXIT_MS) m->in_menu = m->frozen = 0;
         return 0;
     }
-    if (slot != m->cand) { m->cand = slot; m->cand_since = now_ms; }
+    /* The hold must be made of consecutive samples, not two isolated ones. */
+    if (slot != m->cand || now_ms - m->cand_last_ms > MHD_GAP_MS) { m->cand = slot; m->cand_since = now_ms; }
+    m->cand_last_ms = now_ms;
+    if (m->in_menu) m->last_menu_ms = now_ms; /* still browsing: do not let the session expire */
     if (now_ms - m->cand_since < MHD_HOLD_MS) return 0;
     m->in_menu = 1;
     m->last_menu_ms = now_ms;
     if (m->frozen) return 0;
     if (slot < 1 || slot > 4) { m->frozen = 1; return 0; }
-    if (m->map == slot) return 0;
     m->map = slot;
     return 1;
 }
@@ -473,7 +477,22 @@ static int mhd_map_save(int map) {
         ok = fclose(fp) == 0 && ok;
     }
     if (ok) ok = rename(tmp, g_mhd_state_path) == 0;
-    fprintf(stderr, "[mhd] map slot %d %s (%s)\n", map, ok ? "saved" : "NOT saved", g_mhd_state_path);
+    int err = errno;
+    if (ok) {
+        /* Make the rename itself durable across a power cut. */
+        char dir[sizeof(g_mhd_state_path)];
+        snprintf(dir, sizeof(dir), "%s", g_mhd_state_path);
+        char *slash = strrchr(dir, '/');
+        if (slash) {
+            *(slash == dir ? slash + 1 : slash) = '\0';
+            int dfd = open(dir, O_RDONLY);
+            if (dfd >= 0) { fsync(dfd); close(dfd); }
+        }
+    } else {
+        unlink(tmp);
+    }
+    fprintf(stderr, "[mhd] map slot %d %s (%s%s%s)\n", map, ok ? "saved" : "NOT saved", g_mhd_state_path,
+            ok ? "" : ": ", ok ? "" : strerror(err));
     return ok;
 }
 static int g_sim_rtc_1970 = 0;

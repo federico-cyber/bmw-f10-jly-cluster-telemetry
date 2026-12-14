@@ -430,7 +430,15 @@ def main():
             mock.set_did(0x4807, struct.pack(">H", int(3000 / 0.25)))
             assert hold_tach(3750, 1.0) == 1
             assert hold_tach(3000, 1.5) == 1, "needle equal to the engine speed must not read as slot 3"
-            assert hold_tach(3100, 1.5) == 1, "a gap under 150 rpm off a thousand is not the menu"
+            mock.set_did(0x4807, struct.pack(">H", int(2900 / 0.25)))
+            assert hold_tach(3750, 1.0) == 1
+            assert hold_tach(3000, 1.5) == 1, "a gap under 150 rpm is not the menu"
+            # Two isolated samples on a thousand, far apart in time, are not a hold.
+            mock.set_did(0x4807, struct.pack(">H", int(3750 / 0.25)))
+            hold_tach(3750, 1.0)
+            assert hold_tach(2000, 0.15) == 1
+            time.sleep(1.0)
+            assert hold_tach(2000, 0.15) == 1, "isolated samples must not add up to a hold"
             mock.set_did(0x4807, struct.pack(">H", int(3750 / 0.25)))
             hold_tach(3750, 1.0)
             with urllib.request.urlopen(f"http://127.0.0.1:{http_port}/live.json?tach=3750", timeout=1.0) as r:
@@ -500,6 +508,38 @@ def main():
             mock.close()
 
         # The remembered slot survives a daemon restart; a damaged state file reads as unknown.
+        # A slot restored from the file becomes "seen" when the needle confirms the same slot.
+        map_state.write_text("2\n")
+        mock2 = MockThorServer()
+        sm = socket.socket()
+        sm.bind(("127.0.0.1", 0))
+        hpm = sm.getsockname()[1]
+        sm.close()
+        procm = subprocess.Popen(
+            [str(bin_path), "--host", "127.0.0.1", "--port", str(mock2.port), "--http-port", str(hpm),
+             "--usb-dir", td, "--map-state", str(map_state)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        try:
+            seen = []
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                time.sleep(0.07)
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{hpm}/live.json?tach=2000", timeout=1.0) as r:
+                        j = json.loads(r.read().decode())
+                except Exception:
+                    continue
+                assert j["mhd_map"] == 2
+                seen.append(j["mhd_map_seen"])
+                if j["mhd_map_seen"] == 1:
+                    break
+            assert seen and seen[0] == 0 and seen[-1] == 1, seen
+        finally:
+            procm.kill()
+            procm.wait()
+            mock2.close()
+
         for content, expected in (("1\n", 1), ("9\n", 0), ("x", 0)):
             map_state.write_text(content)
             sm = socket.socket()
