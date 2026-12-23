@@ -6,7 +6,7 @@
 //   u / d = right thumbwheel one click up / down, e / E = thumbwheel short / long press,
 //   v / V = voice button short / long press (only with --wheel-voice, V is left free).
 // `menu` is supplied by LoggingBootstrap: isOpen(), isPageOpen(), key(name), open(), close(),
-// turn(step) = thumbwheel turned while the menu is closed.
+// hold() = thumbwheel held while the menu is closed. Turning it with the menu closed does nothing.
 function back(menu) {
     if (menu.isPageOpen()) menu.key("back");
     else menu.close();
@@ -25,9 +25,8 @@ function dispatch(events, menu) {
             else if (c === "e") menu.key("enter");
             else if (c === "E") back(menu);
         } else {
-            if (c === "u") menu.turn(-1);
-            else if (c === "d") menu.turn(1);
-            else if (c === "e") menu.open();
+            if (c === "e") menu.open();
+            else if (c === "E") menu.hold();
         }
     }
 }

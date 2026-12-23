@@ -19,12 +19,14 @@ from PyQt5.QtQuick import QQuickView
 from PyQt5.QtTest import QTest
 
 app = QGuiApplication(["test_wheel_menu"])
-state = {"events": "", "on": 1, "asks": [], "base": 0, "broken": 0}
+state = {"events": "", "on": 1, "asks": [], "base": 0, "broken": 0, "resets": 0}
 
 
 class Daemon(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/reset":
+            state["resets"] += 1
         if url.path != "/wheel":
             self.send_error(404)
             return
@@ -78,6 +80,7 @@ Item {
 }
 """)
 (d / "Host.qml").write_text("""import QtQuick 2.12
+import "LoggingState.js" as LoggingState
 Item {
     id: host
     width: 1920; height: 720
@@ -110,6 +113,7 @@ Item {
     function get(name) { return vehicle[name]; }
     function style(v) { boot.applyLoggingEnabled(v); }
     function selected() { return boot.selectedStyle; }
+    function select(v) { LoggingState.selectStyle(v); }
     function enabled() { return boot.loggingEnabled; }
 }
 """)
@@ -131,29 +135,31 @@ def wait(check, what, ms=9000):
 
 def turn(events):
     state["events"] += events
-    QTest.qWait(1000)  # longer than the 600 ms that make one movement
+    QTest.qWait(1000)
 
 
 wait(lambda: state["asks"] and state["asks"][-1][0] == 43, "the theme never asked for the buttons")
 assert r.get("menuBarIndex") == 0 and r.stockKeys() == ""
 assert r.selected() == 99
-turn("uuu")
-assert r.selected() == 98 and r.get("menuBarIndex") == 0, "one movement, one style"
-turn("d")
-turn("d")
-assert r.selected() == 97, "after Logging comes Daily"
-turn("u")
-assert r.selected() == 99 and r.stockKeys() == "", "menu closed: the stock menu receives nothing"
+turn("uuudd")
+assert r.selected() == 99 and r.get("menuBarIndex") == 0 and state["resets"] == 0, "menu closed: turning does nothing"
+turn("E")
+assert state["resets"] == 1 and r.get("menuBarIndex") == 0, "menu closed on Logging: a long press resets the peaks"
+r.select(98)
+turn("E")
+assert state["resets"] == 1 and r.selected() == 98, "no reset on Sport"
+r.select(99)
+assert r.stockKeys() == "", "menu closed: the stock menu receives nothing"
 assert not state["asks"][-1][1]
 r.set("camera", 1)
 turn("v")
-turn("ed")
-assert r.get("menuBarIndex") == 0 and r.selected() == 99, "never over the camera"
+turn("edE")
+assert r.get("menuBarIndex") == 0 and state["resets"] == 1, "never over the camera"
 r.set("camera", 0)
 turn("e")
 assert r.get("menuBarIndex") == 1, "a press opens the menu"
 turn("E")
-assert r.get("menuBarIndex") == 0, "a long press closes it"
+assert r.get("menuBarIndex") == 0 and state["resets"] == 1, "a long press closes it, without resetting"
 turn("v")
 assert r.get("menuBarIndex") == 1, "voice button opens the menu"
 assert state["asks"][-1][1], "menu open: the daemon must know"

@@ -17,17 +17,17 @@ function run(events, open, page) {
         isPageOpen: () => page,
         key: (k) => { log.push(k); if (k === "back") page = false; },
         open: () => { log.push("open"); open = true; },
-        turn: (step) => { log.push("turn" + step); },
+        hold: () => { log.push("hold"); },
         close: () => { log.push("close"); open = false; },
     };
     W.dispatch(events, menu);
     return log.join(",");
 }
 
-assert.strictEqual(run("ud", false, false), "turn-1,turn1", "menu closed: turning is for the style");
+assert.strictEqual(run("ud", false, false), "", "menu closed: turning does nothing");
 assert.strictEqual(run("edde", false, false), "open,down,down,enter", "a press opens the menu, then drives it");
 assert.strictEqual(run("EE", true, true), "back,close", "long press goes back, then closes");
-assert.strictEqual(run("E", false, false), "", "long press is free with the menu closed");
+assert.strictEqual(run("E", false, false), "hold", "long press with the menu closed");
 assert.strictEqual(run("ude", true, true), "up,down,enter");
 assert.strictEqual(run("v", false, false), "open");
 assert.strictEqual(run("vdde", false, false), "open,down,down,enter", "events after the opening go to the menu");

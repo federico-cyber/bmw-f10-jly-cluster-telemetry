@@ -1,4 +1,4 @@
-# Cluster styles · v5.5.0
+# Cluster styles · v5.5.1
 
 Choose a separate style in Vehicle → Style. Switching between these entries keeps one telemetry session. Returning to a stock style stops it and releases THOR. The four-press shortcut still opens LOGGING from stock. No new BC gesture is registered. Only LOGGING handles the existing double-press peak reset. All styles retain the top strip and switch to full instruments on critical alerts.
 
@@ -34,7 +34,7 @@ Use JLY_FONT_DIR for the directory containing the cluster fonts. Do not redistri
 The right thumbwheel can drive the cluster menu. Off by default: build the package with `tools/build_package.py --wheel`, which adds `/etc/logging/wheel.on`. `--wheel-voice` adds the voice button too (`wheel_voice.on`). A package built without them removes the files.
 
 - Menu open: turn to scroll, press to confirm, hold (0.7 s) to go back or to close the menu from its first level.
-- Menu closed: press to open the menu, turn to switch between Daily, Sport and Logging. One movement moves one style, however many clicks it has, because some clicks fall between two reads.
+- Menu closed: press to open the menu. On Logging, hold (0.7 s) to reset the peaks, like the double click on BC. Turning does nothing: the style is changed from the menu.
 - Voice button, only with `--wheel-voice`: a short press opens the menu, goes back or closes it. A long press is left free.
 - They work only while Logging, Daily or Sport is active, because the buttons are read through the OBD adapter by `bmw_obd_daemon` (column module 0x02, UDS `22 D0 81`, read only).
 - Reading them costs about 44 ms per cycle, so it stops above 3500 rpm or 50 % pedal. While the menu is open the engine data refreshes about once per second, so an alarm or the return to the full rate can come up to one second later, and the MHD map is not detected.
