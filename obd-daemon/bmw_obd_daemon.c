@@ -924,6 +924,7 @@ static int thor_uds_req(int fd, uint8_t ecu, const uint8_t *req, size_t req_len,
 #define WHEEL_RING 32
 #define WHEEL_LONG_MS 700
 #define WHEEL_MENU_HOLD_MS 1500   /* menu mode ends if the cluster stops asking */
+#define WHEEL_SPEED_MAX_AGE_MS 3000
 #define WHEEL_MENU_DME_MS 1000    /* in menu mode the DME block is read once per second */
 
 typedef struct {
@@ -943,6 +944,14 @@ static int g_wheel_en;
 static int g_wheel_voice;         /* voice button reported too (--wheel-voice) */
 static wheel_t g_wheel;           /* protected by g_lock */
 static int64_t g_wheel_menu_until; /* protected by g_lock */
+
+/* A read costs a third of the telemetry rate (issue #23): with the menu closed only when parked,
+ * with the menu open also while moving, never under load. Speed unknown or old = moving. */
+static int wheel_wanted(const telemetry_t *t, int menu, int64_t now) {
+    if (t->dme_ok && (t->rpm > 3500.0 || t->pedal_pct > 50.0)) return 0;
+    int64_t at = t->acquired_ms[AGE_SPEED];
+    return menu || (at > 0 && now - at <= WHEEL_SPEED_MAX_AGE_MS && t->mcu_speed_kmh < 3);
+}
 
 static void wheel_push(wheel_t *w, char c) {
     w->seq++;
@@ -2367,14 +2376,14 @@ static void *obd_thread_fn(void *arg) {
             int64_t t_now = now_mono_ms();
             int got_sample = 0;
 
-            /* Steering wheel buttons: one read per cycle, almost only them while the cluster
-             * menu is open, none under load so that a pull keeps its full sample rate. */
+            /* Steering wheel buttons: one read per cycle when parked, almost only them while
+             * the cluster menu is open, none when moving with the menu closed or under load. */
             if (g_wheel_en && t_now >= wheel_retry_ms) {
                 pthread_mutex_lock(&g_lock);
-                int busy = g_tel.dme_ok && (g_tel.rpm > 3500.0 || g_tel.pedal_pct > 50.0);
                 int menu = t_now < g_wheel_menu_until;
+                int wanted = wheel_wanted(&g_tel, menu, t_now);
                 pthread_mutex_unlock(&g_lock);
-                if (!busy) {
+                if (wanted) {
                     if (poll_wheel(fd, &wheel_fails, &wheel_retry_ms) < 0) { disc_reason = "wheel_sock"; break; }
                     t_now = now_mono_ms();  /* the read took ~44 ms: samples below need the real time */
                     if (menu && t_now >= wheel_retry_ms && t_now - wheel_dme_ms < WHEEL_MENU_DME_MS) {

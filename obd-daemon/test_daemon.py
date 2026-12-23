@@ -573,7 +573,7 @@ def main():
                 procm.wait()
         print("MHD MAP PERSISTENCE ASSERTIONS PASSED!")
 
-    # Steering wheel buttons: clicks reach /wheel once, in order; nothing is read without --wheel or under load.
+    # Steering wheel buttons: clicks reach /wheel once, in order; nothing is read without --wheel, under load, or moving with the menu closed.
     for wheel in (True, False):
         with tempfile.TemporaryDirectory(prefix="bmw_obd_wheel_") as td:
             mockw = MockThorServer()
@@ -602,6 +602,7 @@ def main():
                 time.sleep(hold)
                 mockw.set_did(0xD081, idle)
                 time.sleep(0.25)
+                ask(f"/live.json?spd={speed}")  # the cluster keeps sending the road speed
 
             def full_rate():
                 """10 engine blocks within 5 s: the menu rate gives 5 at most, a busy test host still passes."""
@@ -612,13 +613,14 @@ def main():
                     time.sleep(0.05)
                 return False
 
+            speed = 0
             try:
                 deadline = time.time() + 15
                 j = {}
                 while time.time() < deadline:
                     time.sleep(0.1)
                     try:
-                        if ask("/live.json")["dme_ok"] and (not wheel or ask("/wheel?after=-1")["ok"]):
+                        if ask("/live.json?spd=0")["dme_ok"] and (not wheel or ask("/wheel?after=-1")["ok"]):
                             j = ask("/wheel?after=-1")
                             break
                     except OSError:
@@ -635,7 +637,15 @@ def main():
                 got = ask("/wheel?after=0")
                 assert got["ev"] == "udev" and got["seq"] == 4, got
                 assert ask("/wheel?after=4")["ev"] == ""
-                # Menu open: the buttons take almost all the reads, the DME block about one per second.
+                # Moving with the menu closed: no button read, the engine data keep their full rate.
+                speed = 40
+                ask("/live.json?spd=40")
+                time.sleep(0.3)
+                reads = mockw.wheel_reads
+                turn(8, 1)
+                assert mockw.wheel_reads == reads
+                assert ask("/wheel?after=4")["ev"] == ""
+                # Menu open, moving too: the buttons take almost all the reads, the DME block about one per second.
                 ask("/wheel?after=4&menu=1")
                 time.sleep(0.2)
                 blocks, reads = mockw.block_reads, mockw.wheel_reads
@@ -648,15 +658,21 @@ def main():
                 # The cluster stops asking: normal telemetry again.
                 ask("/wheel?after=4")
                 assert full_rate(), "normal telemetry not back after the menu"
-                # Under load the buttons are not read at all.
+                # Parked again: the buttons are back. Under load they are not read at all.
+                speed = 0
+                ask("/live.json?spd=0")
+                time.sleep(0.3)
+                assert mockw.wheel_reads > reads
                 mockw.set_did(0x4807, struct.pack(">H", int(5000 / 0.25)))
                 time.sleep(0.8)
+                ask("/live.json?spd=0")
                 reads = mockw.wheel_reads
                 time.sleep(0.5)
                 assert mockw.wheel_reads == reads
                 # Rejected by the column: telemetry goes on, reads stop for a while.
                 mockw.set_did(0x4807, struct.pack(">H", int(800 / 0.25)))
                 time.sleep(0.5)
+                ask("/live.json?spd=0")
                 mockw.set_did(0xD081, None)
                 time.sleep(1.0)
                 reads = mockw.wheel_reads

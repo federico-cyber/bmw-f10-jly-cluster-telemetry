@@ -106,6 +106,27 @@ static void wheel_feed(wheel_t *w, int voice, int roll, int64_t now) {
     wheel_update(w, p, 1, now);
 }
 
+/* Parked: always read. Moving or speed unknown: only with the menu open. Under load: never. */
+static void test_wheel_wanted(void) {
+    telemetry_t t;
+    memset(&t, 0, sizeof(t));
+    assert(!wheel_wanted(&t, 0, 10000) && wheel_wanted(&t, 1, 10000));
+    t.acquired_ms[AGE_SPEED] = 9000;
+    assert(wheel_wanted(&t, 0, 10000));
+    assert(!wheel_wanted(&t, 0, 9000 + WHEEL_SPEED_MAX_AGE_MS + 1));
+    t.mcu_speed_kmh = 5;
+    assert(!wheel_wanted(&t, 0, 10000) && wheel_wanted(&t, 1, 10000));
+    t.mcu_speed_kmh = 0;
+    t.dme_ok = 1;
+    t.rpm = 800;
+    assert(wheel_wanted(&t, 0, 10000));
+    t.rpm = 3600;
+    assert(!wheel_wanted(&t, 0, 10000) && !wheel_wanted(&t, 1, 10000));
+    t.rpm = 800;
+    t.pedal_pct = 60;
+    assert(!wheel_wanted(&t, 0, 10000) && !wheel_wanted(&t, 1, 10000));
+}
+
 static void test_wheel(void) {
     char out[128];
     wheel_t w = {0};
@@ -177,6 +198,7 @@ int main(void) {
     test_gear();
     test_auxiliary();
     test_wheel();
+    test_wheel_wanted();
     puts("PASS: steering wheel buttons, telemetry cadence, EGS-only/backoff, stale replies and gear");
     return 0;
 }
