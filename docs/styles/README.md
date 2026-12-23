@@ -1,4 +1,4 @@
-# Cluster styles · v5.5.2
+# Cluster styles · v5.5.3
 
 Choose a separate style in Vehicle → Style. Switching between these entries keeps one telemetry session. Returning to a stock style stops it and releases THOR. The four-press shortcut still opens LOGGING from stock. No new BC gesture is registered. Only LOGGING handles the existing double-press peak reset. All styles retain the top strip and switch to full instruments on critical alerts.
 
