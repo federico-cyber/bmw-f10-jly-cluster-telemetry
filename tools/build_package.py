@@ -199,6 +199,8 @@ def stage_packages(
     stock_model: Path,
     daemon_bin: Path,
     shift_play_bin: Path,
+    wheel: bool = False,
+    voice: bool = False,
 ):
     payload_root = staging_dir / "payload"
     p_dash = payload_root / "JLY_Dash"
@@ -216,6 +218,10 @@ def stage_packages(
     shutil.copy2(shift_play_bin, p_log / "shift_play")
     os.chmod(p_log / "bmw_obd_daemon", 0o755)
     os.chmod(p_log / "shift_play", 0o755)
+    if wheel or voice:
+        (p_log / "wheel.on").write_text("1\n", encoding="utf-8")
+    if voice:
+        (p_log / "wheel_voice.on").write_text("1\n", encoding="utf-8")
 
     shutil.copy2(stock_model, p_dash / "etc" / "model")
     os.chmod(p_dash / "etc" / "model", 0o755)
@@ -230,7 +236,7 @@ def stage_packages(
     if bak_file.exists():
         bak_file.unlink()
 
-    (p_dash / "delete.txt").write_text("/etc/logging/bmw_obd_daemon\n/etc/logging/shift_play\n", encoding="utf-8")
+    (p_dash / "delete.txt").write_text("/etc/logging/bmw_obd_daemon\n/etc/logging/shift_play\n/etc/logging/wheel.on\n/etc/logging/wheel_voice.on\n", encoding="utf-8")
 
     rollback_root = staging_dir / "rollback"
     r_dash = rollback_root / "JLY_Dash"
@@ -251,6 +257,8 @@ def main():
     ap.add_argument("--shift-play-bin", default=ROOT / "obd-daemon" / "shift_play_aarch64", type=Path)
     ap.add_argument("--out-dir", default=ROOT / "dist", type=Path)
     ap.add_argument("--password", default=os.environ.get("JLY_ZIP_PASSWORD", ""), help="USB update ZIP password (or set JLY_ZIP_PASSWORD)")
+    ap.add_argument("--wheel", action="store_true", help="Read the right thumbwheel (experimental, off by default)")
+    ap.add_argument("--wheel-voice", action="store_true", help="As --wheel, plus the voice button")
     args = ap.parse_args()
 
     if not args.password:
@@ -267,7 +275,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="jly_stage_") as td:
         td_path = Path(td)
         payload_root, rollback_root = stage_packages(
-            td_path, args.stock_serial_qml, args.stock_model, args.daemon_bin, args.shift_play_bin
+            td_path, args.stock_serial_qml, args.stock_model, args.daemon_bin, args.shift_play_bin, args.wheel, args.wheel_voice
         )
         tmp_payload_zip = td_path / "JLY_Dash.zip"
         tmp_rollback_zip = td_path / "JLY_Dash-rollback.zip"
