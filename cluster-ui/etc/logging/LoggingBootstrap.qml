@@ -960,7 +960,6 @@ Item {
     property double wheelSentMs: 0
     property int wheelGeneration: 0
     property int lastMenuBarIndex: 1
-    property double lastTurnMs: 0
 
     // Not over the boot/shutdown animations or the rear camera
     function wheelAllowed() {
@@ -983,14 +982,9 @@ Item {
             g.menuBarIndex = 0;
         },
         key: function(name) { sendMenuKey(name); },
-        // Daily, Sport, Logging. With the menu closed some clicks fall between two reads, so one
-        // movement counts once however many clicks it has.
-        turn: function(step) {
-            var now = Date.now();
-            var moving = now >= lastTurnMs && now - lastTurnMs < 600;
-            lastTurnMs = now;
-            if (moving || loggingEnabled !== 1 || !wheelAllowed()) return;
-            LoggingState.selectStyle(97 + (selectedStyle - 97 + step + 3) % 3);
+        // Same as the double click on BC: only on Logging, the one style that shows the peaks
+        hold: function() {
+            if (selectedStyle === 99 && loggingOverlay && loggingOverlay.visible) loggingOverlay.resetPeaksAndHold();
         }
     })
 
