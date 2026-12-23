@@ -86,6 +86,8 @@ Item {
     width: 1920; height: 720
     property var mDashboard: 0
     property var mCompleted: 0
+    property int closeTimerInterval: 0
+    property int closeTimerFired: 0
     property alias car: vehicle
     QtObject { id: mGlobalId; property var item: vehicle; property var parent: host }
     QtObject {
@@ -96,6 +98,7 @@ Item {
         property int swcKey: 0; property int swcState: 0; property int swcChanged: 0
         property int menuBarIndex: 0; property int menuPageIndex: 0; property int menuBarItemIndex: 0
         property int menuBarItemIndexSelected: 0
+        property int menuPageTimerStop: 0
         property int splashEnd: 1; property int acc: 1; property int camera: 0; property int map: 0
         property int radarEnabled: 0; property int doorInfo: 0; property int notifyShow: 0
         property int dashboard: 0; property int sportMode: 0; property int driverMode: 1
@@ -106,6 +109,16 @@ Item {
     }
     QtObject { id: backend; function shell(c) {} function setShellCmd(c) {} }
     Loader { id: menuLoader; source: "MenuPage.qml" }
+    Timer {
+        interval: Math.max(1, host.closeTimerInterval)
+        running: host.closeTimerInterval > 0 && vehicle.menuBarIndex !== 0 && !vehicle.menuPageTimerStop
+        onTriggered: {
+            host.closeTimerFired++;
+            vehicle.menuPageIndex = 0;
+            vehicle.menuBarItemIndex = 0;
+            vehicle.menuBarIndex = 0;
+        }
+    }
     LoggingBootstrap { id: boot }
     function stockKeys() { var r = menuLoader.item.got.join(","); menuLoader.item.got = []; return r; }
     function pageIndex() { return menuLoader.item.children[0].item ? menuLoader.item.children[0].item.mCurrentIdx : -1; }
@@ -115,6 +128,8 @@ Item {
     function selected() { return boot.selectedStyle; }
     function select(v) { LoggingState.selectStyle(v); }
     function enabled() { return boot.loggingEnabled; }
+    function setCloseTimer(ms) { closeTimerFired = 0; closeTimerInterval = ms; }
+    function timerFired() { return closeTimerFired; }
 }
 """)
 state["base"], state["events"] = 40, "uuu"  # clicks made before the theme started: never replayed
@@ -190,6 +205,27 @@ turn("v")
 state["base"], state["events"] = 0, "v"  # daemon restarted
 QTest.qWait(700)
 assert r.get("menuBarIndex") == 0, "a restarted daemon must not replay events"
+# Auto-close timer reset: thumbwheel keys keep the stock 8 s timer alive via menuPageTimerStop 1->0.
+turn("e")
+assert r.get("menuBarIndex") != 0, "menu should open for auto-close timer test"
+r.setCloseTimer(700)
+for _ in range(4):
+    QTest.qWait(350)
+    state["events"] += "d"
+    QTest.qWait(150)
+    assert r.get("menuBarIndex") != 0 and r.timerFired() == 0, "wheel key must reset menu auto-close timer"
+QTest.qWait(900)
+assert r.get("menuBarIndex") == 0 and r.timerFired() == 1, "menu must still auto-close when idle"
+state["events"] += "e"
+wait(lambda: r.get("menuBarIndex") != 0, "menu should re-open")
+r.set("menuPageTimerStop", 1)
+state["events"] += "d"
+QTest.qWait(200)
+QTest.qWait(800)
+assert r.get("menuPageTimerStop") == 1 and r.get("menuBarIndex") != 0 and r.timerFired() == 1, "page timer stop flag must be preserved"
+r.set("menuPageTimerStop", 0)
+r.setCloseTimer(0)
+turn("E")
 r.style(False)
 QTest.qWait(300)
 n = len(state["asks"])

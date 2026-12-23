@@ -11,7 +11,7 @@ Open-source reverse-engineering findings, PT-CAN root-cause fix for the **BMW DM
 
 ---
 
-## v5.5.2 · [Style previews and controls](docs/styles/README.md)
+## v5.5.3 · [Style previews and controls](docs/styles/README.md)
 
 Daily, Sport and Logging are separate menu entries. All use the same acquisition process and show the native cruise setpoint when available. All three show the MHD map slot once it has been read from the tach needle in the MHD+ menu. The cluster sends no map commands. See the [offline trip register](docs/trips.md) for private historical comparisons.
 

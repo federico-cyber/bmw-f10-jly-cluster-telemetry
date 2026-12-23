@@ -988,6 +988,16 @@ Item {
         }
     })
 
+    // Stock Dashboard.qml runs an 8 s auto-close Timer bound to
+    // `g.menuBarIndex != 0 && !g.menuPageTimerStop` and only restarts it on SwcEvent.
+    // Toggling menuPageTimerStop 1 -> 0 resets that Timer synchronously without touching
+    // g.swcKey/g.swcState, and leaves it untouched if a page (factory/OTA) already stopped it.
+    function restartMenuCloseTimer() {
+        if (!g || g.menuPageTimerStop === undefined || Number(g.menuPageTimerStop) !== 0) return;
+        g.menuPageTimerStop = 1;
+        g.menuPageTimerStop = 0;
+    }
+
     function sendMenuKey(name) {
         var root = (menuBarLoader && menuBarLoader.item) ? menuBarLoader.item : null;
         if (!g || !root) {
@@ -1014,6 +1024,7 @@ Item {
         } catch (e) {
             console.log("[LoggingBootstrap] wheel key err:", e);
         }
+        if (Number(g.menuBarIndex) !== 0) restartMenuCloseTimer();
     }
 
     function pollWheel() {
