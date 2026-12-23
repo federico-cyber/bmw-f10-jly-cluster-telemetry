@@ -99,6 +99,74 @@ static void test_gear(void) {
     close(pair[1]);
 }
 
+static void wheel_feed(wheel_t *w, int voice, int roll, int64_t now) {
+    uint8_t p[WHEEL_LEN] = {0};
+    p[6] = (uint8_t)voice;
+    p[8] = (uint8_t)roll;
+    wheel_update(w, p, 1, now);
+}
+
+static void test_wheel(void) {
+    char out[128];
+    wheel_t w = {0};
+    wheel_feed(&w, 1, 1, 100);            /* held when reading starts: no event */
+    wheel_feed(&w, 1, 0, 900);
+    wheel_feed(&w, 0, 0, 940);
+    assert(w.seq == 0);
+    wheel_t held = {0};                   /* thumbwheel held when reading starts, then after a gap */
+    wheel_feed(&held, 0, 1, 100);
+    wheel_feed(&held, 0, 1, 144);
+    wheel_feed(&held, 0, 0, 188);
+    wheel_feed(&held, 0, 1, 5000);
+    wheel_feed(&held, 0, 1, 5044);
+    assert(held.seq == 0);
+    wheel_feed(&w, 0, 3, 1000);           /* one click up seen by two reads */
+    wheel_feed(&w, 0, 3, 1044);
+    wheel_feed(&w, 0, 0, 1088);
+    wheel_feed(&w, 0, 2, 1132);
+    wheel_feed(&w, 0, 0, 1176);
+    wheel_feed(&w, 0, 1, 1220);           /* pressed */
+    wheel_feed(&w, 0, 1, 1264);
+    assert(w.seq == 2);                   /* the event comes at the release */
+    wheel_feed(&w, 0, 0, 1308);
+    wheel_feed(&w, 1, 0, 1400);           /* voice, short */
+    wheel_feed(&w, 0, 0, 1550);
+    for (int64_t t = 2000; t <= 3000; t += 50) wheel_feed(&w, 1, 0, t); /* voice, long */
+    wheel_feed(&w, 0, 0, 3050);
+    wheel_json(&w, 1, 3060, 0, out, sizeof(out));
+    assert(!strcmp(out, "{\"on\":1,\"ok\":1,\"seq\":5,\"ev\":\"udevV\"}"));
+    wheel_json(&w, 1, 3060, 3, out, sizeof(out));
+    assert(strstr(out, "\"ev\":\"vV\""));
+    wheel_json(&w, 1, 3060, -1, out, sizeof(out));
+    assert(strstr(out, "\"seq\":5,\"ev\":\"\""));
+    wheel_json(&w, 1, 3060, 4294967297L, out, sizeof(out)); /* never truncated to 1 */
+    assert(strstr(out, "\"ev\":\"\""));
+    wheel_json(&w, 1, 9999, 99, out, sizeof(out)); /* number from an older daemon, stale read */
+    assert(strstr(out, "\"ok\":0,\"seq\":5,\"ev\":\"\""));
+    wheel_feed(&w, 0, 3, 20000);          /* after a gap the first read only sets the state */
+    wheel_feed(&w, 0, 0, 20040);
+    assert(w.seq == 5);
+    wheel_t press = {0};                  /* thumbwheel held: one long event, none at the release */
+    wheel_feed(&press, 0, 0, 100);
+    for (int64_t t = 200; t <= 2000; t += 50) wheel_feed(&press, 0, 1, t);
+    wheel_feed(&press, 0, 0, 2050);
+    assert(press.seq == 1 && press.ev[1] == 'E');
+    wheel_t quiet = {0};                  /* voice button not enabled: ignored */
+    uint8_t p[WHEEL_LEN] = {0};
+    wheel_update(&quiet, p, 0, 100);
+    p[6] = 1;
+    wheel_update(&quiet, p, 0, 150);
+    p[6] = 0;
+    wheel_update(&quiet, p, 0, 300);
+    assert(quiet.seq == 0);
+    for (int i = 0; i < 100; i++) {       /* ring: the newest 32 events survive */
+        wheel_feed(&w, 0, i % 2 ? 2 : 3, 20100 + i * 80);
+        wheel_feed(&w, 0, 0, 20140 + i * 80);
+    }
+    wheel_json(&w, 1, 28060, 0, out, sizeof(out));
+    assert(w.seq == 105 && strstr(out, "\"ev\":\"udududududududududududududududud\""));
+}
+
 int main(void) {
     int64_t retry[2] = {0};
     priority_result(&retry[0], 0x4ABC, 0, 0, NULL, 42, 500);
@@ -108,6 +176,7 @@ int main(void) {
     test_cadence();
     test_gear();
     test_auxiliary();
-    puts("PASS: telemetry cadence, EGS-only/backoff, stale replies and gear");
+    test_wheel();
+    puts("PASS: steering wheel buttons, telemetry cadence, EGS-only/backoff, stale replies and gear");
     return 0;
 }

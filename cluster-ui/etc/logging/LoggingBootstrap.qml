@@ -5,6 +5,7 @@ import QtQuick 2.12
 import "qrc:/functions.js" as Funcs
 import "LoggingState.js" as LoggingState
 import "MaintenanceState.js" as MaintState
+import "WheelInput.js" as WheelInput
 
 // Isolated, zero-lag bootstrap loaded from /etc/common/SerialNumber.qml.
 // Discovers the live Dashboard root & VehiclePage menu without touching Launcher binary.
@@ -948,6 +949,124 @@ Item {
         }
     }
 
+    // Right thumbwheel, and voice button if enabled (issue #20). They reach the menu through bmw_obd_daemon,
+    // so they work ONLY while one of our styles is active and the daemon runs with --wheel
+    // (file /etc/logging/wheel.on). Keys go straight to the menu item's own key() function:
+    // g.swcKey/g.swcState are never written, a write could break their binding to the stalk.
+    property bool wheelOn: false
+    property int wheelSeq: -1
+    property int wheelFails: 0
+    property bool wheelInFlight: false
+    property double wheelSentMs: 0
+    property int wheelGeneration: 0
+    property int lastMenuBarIndex: 1
+    property double lastTurnMs: 0
+
+    // Not over the boot/shutdown animations or the rear camera
+    function wheelAllowed() {
+        return g !== null && Number(g.splashEnd) !== 0 && Number(g.acc) !== 0 && Number(g.camera) === 0;
+    }
+
+    readonly property var wheelMenu: ({
+        isOpen: function() { return g !== null && Number(g.menuBarIndex) !== 0; },
+        isPageOpen: function() { return g !== null && Number(g.menuPageIndex) !== 0; },
+        open: function() {
+            if (!wheelAllowed()) return;
+            g.menuPageIndex = 0;
+            g.menuBarItemIndex = 0;
+            g.menuBarIndex = lastMenuBarIndex;
+        },
+        close: function() {
+            if (!g) return;
+            g.menuPageIndex = 0;
+            g.menuBarItemIndex = 0;
+            g.menuBarIndex = 0;
+        },
+        key: function(name) { sendMenuKey(name); },
+        // Daily, Sport, Logging. With the menu closed some clicks fall between two reads, so one
+        // movement counts once however many clicks it has.
+        turn: function(step) {
+            var now = Date.now();
+            var moving = now >= lastTurnMs && now - lastTurnMs < 600;
+            lastTurnMs = now;
+            if (moving || loggingEnabled !== 1 || !wheelAllowed()) return;
+            LoggingState.selectStyle(97 + (selectedStyle - 97 + step + 3) % 3);
+        }
+    })
+
+    function sendMenuKey(name) {
+        var root = (menuBarLoader && menuBarLoader.item) ? menuBarLoader.item : null;
+        if (!g || !root) {
+            console.log("[LoggingBootstrap] wheel: menu not found for key " + name);
+            return;
+        }
+        var code = name === "up" ? g.swcUp : name === "down" ? g.swcDown : name === "enter" ? g.swcEnter : g.swcBack;
+        var target = null;
+        if (Number(g.menuPageIndex) !== 0) {
+            target = walkFind(root, function(o) {
+                return o.visible && typeof o.key === "function" && (o.styleMode !== undefined || o.viewMode !== undefined);
+            }, 0, { n: 250 });
+        }
+        if (!target) {
+            target = walkFind(root, function(o) { return o.visible && typeof o.key === "function"; }, 0, { n: 250 });
+        }
+        if (!target) {
+            console.log("[LoggingBootstrap] wheel: no menu item takes key " + name);
+            return;
+        }
+        try {
+            target.key(code, 1);
+            target.key(code, 0);
+        } catch (e) {
+            console.log("[LoggingBootstrap] wheel key err:", e);
+        }
+    }
+
+    function pollWheel() {
+        var now = Date.now();
+        if (wheelInFlight && now >= wheelSentMs && now - wheelSentMs < 1500) return;
+        wheelInFlight = true;
+        wheelSentMs = now;
+        var generation = ++wheelGeneration;
+        var xhr = new XMLHttpRequest();
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== 4 || generation !== wheelGeneration) return;
+            wheelInFlight = false;
+            var r = xhr.status === 200 ? WheelInput.parse(xhr.responseText) : null;
+            if (!r) {
+                // One lost reply keeps the number, so its events arrive with the next one
+                if (++wheelFails >= 5) {
+                    wheelOn = false;
+                    wheelSeq = -1;
+                }
+                return;
+            }
+            wheelFails = 0;
+            wheelOn = r.on;
+            // First reply, or daemon restarted: take its number, never replay old clicks
+            var known = wheelSeq >= 0 && r.seq >= wheelSeq;
+            wheelSeq = r.seq;
+            if (known) WheelInput.dispatch(r.ev, wheelMenu);
+        };
+        xhr.open("GET", "http://127.0.0.1:8765/wheel?after=" + wheelSeq + (wheelMenu.isOpen() ? "&menu=1" : ""), true);
+        xhr.send();
+    }
+
+    Timer {
+        id: wheelTimer
+        interval: !wheelOn ? 5000 : (g !== null && Number(g.menuBarIndex) !== 0) ? 50 : 150
+        repeat: true
+        running: bootstrap.loggingEnabled === 1
+        onRunningChanged: {
+            wheelGeneration++;
+            wheelInFlight = false;
+            wheelFails = 0;
+            wheelSeq = -1;
+            wheelOn = false;
+        }
+        onTriggered: pollWheel()
+    }
+
     // Lightweight 1 Hz guard ONLY while LOGGING is active (O(16) direct children, zero tree walk)
     Timer {
         id: layerGuardTimer
@@ -966,6 +1085,7 @@ Item {
         target: g
         onMenuBarIndexChanged: {
             if (g && Number(g.menuBarIndex) !== 0) {
+                lastMenuBarIndex = Number(g.menuBarIndex);
                 vehiclePageHooked = false;
                 tryHookVehiclePage();
             } else if (loggingEnabled === 0) {

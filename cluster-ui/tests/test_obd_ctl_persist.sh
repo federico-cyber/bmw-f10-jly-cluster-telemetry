@@ -70,4 +70,14 @@ OBD_CTL_TEST=0 OBD_CTL_USB_DIR="$T/elsewhere" $SH "$CTL" _persist_log force >/de
 rm -rf "${T:?}/usb"
 $SH "$CTL" _persist_log force || fail "persist without stick must not fail"
 
+# 9. The steering wheel option follows the flag file, and starts nothing when it is missing
+export OBD_CTL_WHEEL_FLAG="$T/wheel.on"
+export OBD_CTL_VOICE_FLAG="$T/wheel_voice.on"
+[ -z "$($SH "$CTL" _wheel_arg)" ] || fail "--wheel without the flag file"
+: > "$T/wheel.on"
+[ "$($SH "$CTL" _wheel_arg)" = "--wheel" ] || fail "flag file does not give --wheel"
+: > "$T/wheel_voice.on"
+[ "$($SH "$CTL" _wheel_arg)" = "--wheel-voice" ] || fail "voice flag file does not give --wheel-voice"
+[ "$(grep -c -- '--http-port 8765 $(wheel_arg)' "$CTL")" = "2" ] || fail "a daemon start does not pass wheel_arg"
+
 echo "OBD_CTL PERSIST TESTS PASSED ($SH)"

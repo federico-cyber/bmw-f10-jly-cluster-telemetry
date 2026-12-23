@@ -915,6 +915,110 @@ static int thor_uds_req(int fd, uint8_t ecu, const uint8_t *req, size_t req_len,
 }
 
 /* ============================================================================
+ * Steering wheel buttons (SZL 0x02, UDS 22 D0 81), enabled by --wheel
+ * Verified live on the F10: payload byte 6 = voice button, byte 8 = right thumbwheel
+ * (1 pressed, 2 one click down, 3 one click up). One read through the THOR takes ~44 ms.
+ * ============================================================================ */
+#define WHEEL_ECU 0x02
+#define WHEEL_LEN 14
+#define WHEEL_RING 32
+#define WHEEL_LONG_MS 700
+#define WHEEL_MENU_HOLD_MS 1500   /* menu mode ends if the cluster stops asking */
+#define WHEEL_MENU_DME_MS 1000    /* in menu mode the DME block is read once per second */
+
+typedef struct {
+    int down, done;               /* done = this press has already given its event */
+    int64_t since_ms;
+} wheel_btn_t;
+
+typedef struct {
+    uint32_t seq;                 /* number of the newest event, 0 = none yet */
+    char ev[WHEEL_RING];          /* ev[n % WHEEL_RING] = event number n: u d e E v V */
+    int primed, roll;
+    wheel_btn_t press, voice;
+    int64_t last_ok_ms;
+} wheel_t;
+
+static int g_wheel_en;
+static int g_wheel_voice;         /* voice button reported too (--wheel-voice) */
+static wheel_t g_wheel;           /* protected by g_lock */
+static int64_t g_wheel_menu_until; /* protected by g_lock */
+
+static void wheel_push(wheel_t *w, char c) {
+    w->seq++;
+    w->ev[w->seq % WHEEL_RING] = c;
+}
+
+/* Short press: event at the release. Long press: event as soon as WHEEL_LONG_MS is reached. */
+static void wheel_button(wheel_t *w, wheel_btn_t *b, int down, char short_ev, char long_ev, int64_t now) {
+    if (down && !b->down) {
+        b->since_ms = now;
+        b->done = 0;
+    }
+    if (down && !b->done && now - b->since_ms >= WHEEL_LONG_MS) {
+        b->done = 1;
+        wheel_push(w, long_ev);
+    }
+    if (!down && b->down && !b->done) wheel_push(w, short_ev);
+    b->down = down;
+}
+
+/* A button held while reading starts (or resumes after a gap) is not an event. */
+static void wheel_update(wheel_t *w, const uint8_t *p, int use_voice, int64_t now) {
+    int voice = use_voice && p[6] == 1, press = p[8] == 1;
+    int roll = p[8] == 2 ? 2 : p[8] == 3 ? 3 : 0;
+    if (!w->primed || now - w->last_ok_ms > 1000) {
+        w->primed = 1;
+        w->roll = roll;
+        w->press = (wheel_btn_t){ press, 1, now };
+        w->voice = (wheel_btn_t){ voice, 1, now };
+        w->last_ok_ms = now;
+        return;
+    }
+    w->last_ok_ms = now;
+    if (roll && roll != w->roll) wheel_push(w, roll == 3 ? 'u' : 'd');
+    w->roll = roll;
+    wheel_button(w, &w->press, press, 'e', 'E', now);
+    wheel_button(w, &w->voice, voice, 'v', 'V', now);
+}
+
+/* Events after number `after`; a negative or unknown number only returns the current one. */
+static int wheel_json(const wheel_t *w, int enabled, int64_t now, long after, char *buf, size_t sz) {
+    char list[WHEEL_RING + 1];
+    size_t n = 0;
+    if (after >= 0 && (unsigned long)after <= w->seq) {
+        uint32_t from = (uint32_t)after;
+        if (w->seq - from > WHEEL_RING) from = w->seq - WHEEL_RING;
+        while (from < w->seq) list[n++] = w->ev[++from % WHEEL_RING];
+    }
+    list[n] = '\0';
+    int ok = enabled && w->last_ok_ms > 0 && now - w->last_ok_ms <= 3000;
+    return snprintf(buf, sz, "{\"on\":%d,\"ok\":%d,\"seq\":%u,\"ev\":\"%s\"}", enabled, ok, w->seq, list);
+}
+
+/* Reads the buttons once. Returns the thor_uds_req() code (-1 / -2 = leave the session). */
+static int poll_wheel(int fd, int *fails, int64_t *retry_ms) {
+    static const uint8_t rq[3] = { 0x22, 0xD0, 0x81 };
+    uint8_t resp[64];
+    size_t rlen = 0;
+    int rc = thor_uds_req(fd, WHEEL_ECU, rq, 3, resp, sizeof(resp), &rlen, 200);
+    if (rc < 0) return rc;
+    int64_t now = now_mono_ms();
+    if (rc == 1 && rlen >= 3 + WHEEL_LEN && resp[0] == 0x62) {
+        *fails = 0;
+        pthread_mutex_lock(&g_lock);
+        wheel_update(&g_wheel, resp + 3, g_wheel_voice, now);
+        pthread_mutex_unlock(&g_lock);
+    } else if (++*fails >= 3) {
+        /* no answer from the column: do not slow the telemetry down */
+        *fails = 0;
+        *retry_ms = now + 10000;
+        if (g_verbose) fprintf(stderr, "[obd] wheel buttons not readable rc=%d, retry in 10s\n", rc);
+    }
+    return rc;
+}
+
+/* ============================================================================
  * DME & EGS Decoders (verified live against BMW F10 535i N55 + ZF 8HP45)
  * ============================================================================ */
 
@@ -2256,10 +2360,30 @@ static void *obd_thread_fn(void *arg) {
         int64_t last_clutch_ms = now_mono_ms();
         int64_t last_dtc_poll_ms = now_mono_ms();
         const char *disc_reason = "stop";
+        int wheel_fails = 0;
+        int64_t wheel_retry_ms = 0, wheel_dme_ms = 0;
 
         while (!g_stop) {
             int64_t t_now = now_mono_ms();
             int got_sample = 0;
+
+            /* Steering wheel buttons: one read per cycle, almost only them while the cluster
+             * menu is open, none under load so that a pull keeps its full sample rate. */
+            if (g_wheel_en && t_now >= wheel_retry_ms) {
+                pthread_mutex_lock(&g_lock);
+                int busy = g_tel.dme_ok && (g_tel.rpm > 3500.0 || g_tel.pedal_pct > 50.0);
+                int menu = t_now < g_wheel_menu_until;
+                pthread_mutex_unlock(&g_lock);
+                if (!busy) {
+                    if (poll_wheel(fd, &wheel_fails, &wheel_retry_ms) < 0) { disc_reason = "wheel_sock"; break; }
+                    t_now = now_mono_ms();  /* the read took ~44 ms: samples below need the real time */
+                    if (menu && t_now >= wheel_retry_ms && t_now - wheel_dme_ms < WHEEL_MENU_DME_MS) {
+                        usb_tick_and_log(t_now, 0);
+                        continue;
+                    }
+                }
+            }
+            wheel_dme_ms = t_now;
 
             if (dme_alive && block_cnt > 0) {
                 uint8_t req_blk[3] = { 0x22, 0xF3, 0x00 };
@@ -2708,6 +2832,16 @@ static void handle_http_client(int cfd) {
     } else if (strncmp(req, "GET /reset", 10) == 0) {
         reset_session_peaks();
         blen = snprintf(body, sizeof(body), "{\"reset\":true}");
+    } else if (strncmp(req, "GET /wheel?after=", 17) == 0) {
+        char *end = NULL;
+        errno = 0;
+        long after = strtol(req + 17, &end, 10);
+        if (end == req + 17 || errno) after = -1;
+        int64_t now = now_mono_ms();
+        pthread_mutex_lock(&g_lock);
+        g_wheel_menu_until = strncmp(end, "&menu=1", 7) == 0 ? now + WHEEL_MENU_HOLD_MS : 0;
+        blen = wheel_json(&g_wheel, g_wheel_en, now, after, body, sizeof(body));
+        pthread_mutex_unlock(&g_lock);
     } else if (strncmp(req, "GET /health", 11) == 0) {
         blen = snprintf(body, sizeof(body), "{\"ok\":true}");
     } else {
@@ -2797,6 +2931,10 @@ int main(int argc, char **argv) {
             if (isfinite(v) && v >= 0.0 && v <= 100.0) g_rot_low_pct = v;
         } else if (strcmp(argv[i], "--sim-rtc-1970") == 0) {
             g_sim_rtc_1970 = 1;
+        } else if (strcmp(argv[i], "--wheel") == 0) {
+            g_wheel_en = 1;
+        } else if (strcmp(argv[i], "--wheel-voice") == 0) {
+            g_wheel_en = g_wheel_voice = 1;
         } else if (strcmp(argv[i], "-v") == 0) {
             g_verbose = 1;
         }

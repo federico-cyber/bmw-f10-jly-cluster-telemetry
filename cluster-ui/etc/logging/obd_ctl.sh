@@ -21,12 +21,16 @@ LOG_FILE="/tmp/bmw_obd.log"
 PERSIST_STAMP="/tmp/bmw_obd_persist.stamp"
 ROTATED_MARK="/tmp/bmw_obd_persist.rotated"
 TEST_USB_DIR=""
+WHEEL_FLAG="/etc/logging/wheel.on"
+VOICE_FLAG="/etc/logging/wheel_voice.on"
 # Test seams, honoured only with OBD_CTL_TEST=1 (never set on the cluster)
 if [ "${OBD_CTL_TEST:-0}" = "1" ]; then
     LOG_FILE="${OBD_CTL_LOG_FILE:-$LOG_FILE}"
     PERSIST_STAMP="${OBD_CTL_PERSIST_STAMP:-$PERSIST_STAMP}"
     ROTATED_MARK="${OBD_CTL_ROTATED_MARK:-$ROTATED_MARK}"
     TEST_USB_DIR="${OBD_CTL_USB_DIR:-}"
+    WHEEL_FLAG="${OBD_CTL_WHEEL_FLAG:-$WHEEL_FLAG}"
+    VOICE_FLAG="${OBD_CTL_VOICE_FLAG:-$VOICE_FLAG}"
 fi
 
 log_msg() {
@@ -47,6 +51,12 @@ has_iface() {
 
 iface_ip() {
     ifconfig "$1" 2>/dev/null | awk '/inet addr:/{sub(/.*inet addr:/,""); print $1; exit}'
+}
+
+wheel_arg() {
+    # Thumbwheel read only with wheel.on, voice button too only with wheel_voice.on
+    if [ -f "$VOICE_FLAG" ]; then echo "--wheel-voice"
+    elif [ -f "$WHEEL_FLAG" ]; then echo "--wheel"; fi
 }
 
 find_usb_dir() {
@@ -346,7 +356,7 @@ wifi_supervisor_loop() {
             if [ "$need_restart" -eq 1 ]; then
                 log_msg "restarting bmw_obd_daemon (stale or dead pid=${dpid:-none})"
                 stop_daemon_clean
-                "$DAEMON" -v --host 192.168.4.1 --port 23 --http-port 8765 </dev/null >> "$LOG_FILE" 2>&1 &
+                "$DAEMON" -v --host 192.168.4.1 --port 23 --http-port 8765 $(wheel_arg) </dev/null >> "$LOG_FILE" 2>&1 &
                 echo $! > "$DAEMON_PID"
                 persist_log_to_usb force
             fi
@@ -392,7 +402,7 @@ case "$1" in
         fi
         if [ "$need_start" -eq 1 ]; then
             if [ -x "$DAEMON" ]; then
-                "$DAEMON" -v --host 192.168.4.1 --port 23 --http-port 8765 </dev/null >> "$LOG_FILE" 2>&1 &
+                "$DAEMON" -v --host 192.168.4.1 --port 23 --http-port 8765 $(wheel_arg) </dev/null >> "$LOG_FILE" 2>&1 &
                 echo $! > "$DAEMON_PID"
                 log_msg "bmw_obd_daemon started (pid=$!)"
             else
@@ -424,6 +434,10 @@ case "$1" in
         write_usb_diag
         persist_log_to_usb force
         sync
+        ;;
+    _wheel_arg)
+        # test: the option given to the daemon
+        wheel_arg
         ;;
     _persist_log)
         # manual / test: copy /tmp/bmw_obd.log to <usb>/bmw-logs/bmw_obd_live.log now

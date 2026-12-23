@@ -145,6 +145,7 @@ class MockThorServer:
         self.dme_dtcs = [(0x135704, 0x28), (0x118402, 0x2F)]
         self.f300_list = []
         self.block_reads = 0
+        self.wheel_reads = 0
         self.can_enabled = 0  # Start in CAN_ENABLED=0 to test auto-wake!
         self.dids = dict(LIVE_DIDS)
         self.dids_lock = threading.Lock()
@@ -264,6 +265,9 @@ class MockThorServer:
                             self.block_reads += 1
                             conn.sendall(make_bmwfast(src, tgt, bytes(out)))
                     else:
+                        if did == 0xD081:
+                            assert tgt == 0x02
+                            self.wheel_reads += 1
                         with self.dids_lock:
                             val = self.dids.get(did)
                         if val is not None:
@@ -568,6 +572,101 @@ def main():
                 procm.kill()
                 procm.wait()
         print("MHD MAP PERSISTENCE ASSERTIONS PASSED!")
+
+    # Steering wheel buttons: clicks reach /wheel once, in order; nothing is read without --wheel or under load.
+    for wheel in (True, False):
+        with tempfile.TemporaryDirectory(prefix="bmw_obd_wheel_") as td:
+            mockw = MockThorServer()
+            idle = bytes(14)
+            mockw.set_did(0xD081, idle)
+            mockw.set_did(0x4807, struct.pack(">H", int(800 / 0.25)))
+            mockw.set_did(0x480B, b"\x00\x00")
+            sw = socket.socket()
+            sw.bind(("127.0.0.1", 0))
+            hpw = sw.getsockname()[1]
+            sw.close()
+            procw = subprocess.Popen(
+                [str(bin_path), "--host", "127.0.0.1", "--port", str(mockw.port), "--http-port", str(hpw),
+                 "--usb-dir", td, "--map-state", str(Path(td) / "m")] + (["--wheel-voice"] if wheel else []),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+
+            def ask(path):
+                with urllib.request.urlopen(f"http://127.0.0.1:{hpw}{path}", timeout=2.0) as r:
+                    return json.loads(r.read().decode())
+
+            def turn(pos, value, hold=0.25):
+                raw = bytearray(idle)
+                raw[pos] = value
+                mockw.set_did(0xD081, bytes(raw))
+                time.sleep(hold)
+                mockw.set_did(0xD081, idle)
+                time.sleep(0.25)
+
+            def full_rate():
+                """10 engine blocks within 5 s: the menu rate gives 5 at most, a busy test host still passes."""
+                blocks, end = mockw.block_reads, time.time() + 5
+                while time.time() < end:
+                    if mockw.block_reads - blocks >= 10:
+                        return True
+                    time.sleep(0.05)
+                return False
+
+            try:
+                deadline = time.time() + 15
+                j = {}
+                while time.time() < deadline:
+                    time.sleep(0.1)
+                    try:
+                        if ask("/live.json")["dme_ok"] and (not wheel or ask("/wheel?after=-1")["ok"]):
+                            j = ask("/wheel?after=-1")
+                            break
+                    except OSError:
+                        pass
+                assert j == {"on": int(wheel), "ok": int(wheel), "seq": 0, "ev": ""}, j
+                if not wheel:
+                    turn(8, 3)
+                    assert mockw.wheel_reads == 0 and ask("/wheel?after=0")["ev"] == ""
+                    continue
+                turn(8, 3)
+                turn(8, 2)
+                turn(8, 1)
+                turn(6, 1)
+                got = ask("/wheel?after=0")
+                assert got["ev"] == "udev" and got["seq"] == 4, got
+                assert ask("/wheel?after=4")["ev"] == ""
+                # Menu open: the buttons take almost all the reads, the DME block about one per second.
+                ask("/wheel?after=4&menu=1")
+                time.sleep(0.2)
+                blocks, reads = mockw.block_reads, mockw.wheel_reads
+                for _ in range(20):
+                    time.sleep(0.1)
+                    ask("/wheel?after=4&menu=1")
+                assert 1 <= mockw.block_reads - blocks <= 4, mockw.block_reads - blocks
+                assert mockw.wheel_reads - reads > 20
+                assert ask("/live.json")["dme_ok"] == 1
+                # The cluster stops asking: normal telemetry again.
+                ask("/wheel?after=4")
+                assert full_rate(), "normal telemetry not back after the menu"
+                # Under load the buttons are not read at all.
+                mockw.set_did(0x4807, struct.pack(">H", int(5000 / 0.25)))
+                time.sleep(0.8)
+                reads = mockw.wheel_reads
+                time.sleep(0.5)
+                assert mockw.wheel_reads == reads
+                # Rejected by the column: telemetry goes on, reads stop for a while.
+                mockw.set_did(0x4807, struct.pack(">H", int(800 / 0.25)))
+                time.sleep(0.5)
+                mockw.set_did(0xD081, None)
+                time.sleep(1.0)
+                reads = mockw.wheel_reads
+                assert full_rate(), "telemetry slowed down by a column that does not answer"
+                assert mockw.wheel_reads == reads
+            finally:
+                procw.kill()
+                procw.wait()
+                mockw.close()
+    print("STEERING WHEEL ASSERTIONS PASSED!")
 
     # Test 2: Dashcam auto-rotation deletes oldest f10_*.csv (both YYYYMMDD and HHMMSS_sNN formats), preserves non-log files
     with tempfile.TemporaryDirectory(prefix="bmw_obd_rot_") as td:

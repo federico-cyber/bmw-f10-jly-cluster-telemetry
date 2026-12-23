@@ -1,4 +1,4 @@
-# Cluster styles · v5.4.0
+# Cluster styles · v5.5.0
 
 Choose a separate style in Vehicle → Style. Switching between these entries keeps one telemetry session. Returning to a stock style stops it and releases THOR. The four-press shortcut still opens LOGGING from stock. No new BC gesture is registered. Only LOGGING handles the existing double-press peak reset. All styles retain the top strip and switch to full instruments on critical alerts.
 
@@ -28,3 +28,16 @@ Run make test and python3 tools/trips_test.py. With PyQt5 and the optional origi
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software JLY_PREVIEWS=/tmp/jly-previews python3 cluster-ui/tests/test_views.py
 
 Use JLY_FONT_DIR for the directory containing the cluster fonts. Do not redistribute fonts or vehicle files. Verify a parked restart, saved style, native warnings, control behavior and the actual cruise indication before relying on a new build.
+
+## Steering wheel controls (experimental)
+
+The right thumbwheel can drive the cluster menu. Off by default: build the package with `tools/build_package.py --wheel`, which adds `/etc/logging/wheel.on`. `--wheel-voice` adds the voice button too (`wheel_voice.on`). A package built without them removes the files.
+
+- Menu open: turn to scroll, press to confirm, hold (0.7 s) to go back or to close the menu from its first level.
+- Menu closed: press to open the menu, turn to switch between Daily, Sport and Logging. One movement moves one style, however many clicks it has, because some clicks fall between two reads.
+- Voice button, only with `--wheel-voice`: a short press opens the menu, goes back or closes it. A long press is left free.
+- They work only while Logging, Daily or Sport is active, because the buttons are read through the OBD adapter by `bmw_obd_daemon` (column module 0x02, UDS `22 D0 81`, read only).
+- Reading them costs about 44 ms per cycle, so it stops above 3500 rpm or 50 % pedal. While the menu is open the engine data refreshes about once per second, so an alarm or the return to the full rate can come up to one second later, and the MHD map is not detected.
+- The head unit still reacts to the voice button until its own coding is changed, so `--wheel-voice` is meant for after that.
+
+Test with PyQt5 5.15.2: `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software python3 cluster-ui/tests/test_wheel_menu.py`.

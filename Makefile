@@ -33,6 +33,7 @@ test-obd-ctl:
 
 test-maintenance:
 	node cluster-ui/tests/test_maintenance.js
+	node cluster-ui/tests/test_wheel_input.js
 
 test-tools:
 	@set -eu; \
@@ -65,6 +66,13 @@ test-tools:
 		--shift-play-bin "$$TMP_DIR/dummy_play" \
 		--out-dir "$$TMP_DIR/dist"; \
 	test -f "$$TMP_DIR/dist/JLY_Dash.zip" && test -f "$$TMP_DIR/dist/JLY_Dash-rollback.zip"; \
+	JLY_ZIP_PASSWORD=TEST_PASS_123 python3 tools/build_package.py --wheel \
+		--stock-serial-qml "$$TMP_DIR/SerialNumber.qml" \
+		--stock-model "$$TMP_DIR/model" \
+		--daemon-bin "$$TMP_DIR/dummy_daemon" \
+		--shift-play-bin "$$TMP_DIR/dummy_play" \
+		--out-dir "$$TMP_DIR/dist-wheel"; \
+	python3 -c 'import sys, zipfile; has = [[n[21:] for n in zipfile.ZipFile(p).namelist() if n.startswith("JLY_Dash/etc/logging/wheel")] for p in sys.argv[1:]]; assert has == [[], ["wheel.on"]], has' "$$TMP_DIR/dist/JLY_Dash.zip" "$$TMP_DIR/dist-wheel/JLY_Dash.zip"; \
 	echo "TOOLS TESTS PASSED!"
 
 demo:
